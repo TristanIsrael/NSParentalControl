@@ -48,7 +48,7 @@ namespace {
      * A host name is resolved with gethostbyname (the Home Assistant broker is
      * normally addressed by its LAN IP, so no query is made in practice).
      */
-    bool resolveIpv4(const std::string& host, in_addr& out) {
+    bool resolveIpv4(const std::string& host, struct in_addr& out) {
         unsigned a = 0, b = 0, c = 0, d = 0;
         char extra = 0;
         if(std::sscanf(host.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) == 4 &&
@@ -58,18 +58,18 @@ namespace {
             return true;
         }
 
-        hostent* entry = ::gethostbyname(host.c_str());
+        struct hostent* entry = ::gethostbyname(host.c_str());
         if(entry == nullptr || entry->h_addrtype != AF_INET || entry->h_length != 4 || entry->h_addr_list[0] == nullptr) {
             return false;
         }
 
-        std::memcpy(&out, entry->h_addr_list[0], sizeof(in_addr));
+        std::memcpy(&out, entry->h_addr_list[0], sizeof(struct in_addr));
         return true;
     }
 
     /*! @brief Waits for an event on a single descriptor. */
     int pollFd(int fd, short events, std::uint32_t timeoutMs) {
-        pollfd pfd = {};
+        struct pollfd pfd = {};
         pfd.fd = fd;
         pfd.events = events;
         pfd.revents = 0;
@@ -136,7 +136,7 @@ namespace alefbet::pctrl::bridge::net {
     bool TcpClient::connectTo(const std::string& host, std::uint16_t port, std::uint32_t timeoutMs) {
         close();
 
-        in_addr address = {};
+        struct in_addr address = {};
         if(!resolveIpv4(host, address)) {
             logError("[Bridge] Could not resolve the broker address '%s'\n", host.c_str());
             return false;
@@ -148,13 +148,13 @@ namespace alefbet::pctrl::bridge::net {
             return false;
         }
 
-        sockaddr_in target = {};
+        struct sockaddr_in target = {};
         target.sin_family = AF_INET;
         target.sin_port = htons(port);
         target.sin_addr = address;
 
         ::fcntl(fd, F_SETFL, O_NONBLOCK);
-        const int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+        const int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&target), sizeof(target));
         if(rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN) {
             logError("[Bridge] Could not connect to %s:%u (%i)\n", host.c_str(), static_cast<unsigned>(port), errno);
             ::close(fd);

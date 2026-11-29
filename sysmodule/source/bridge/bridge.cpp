@@ -111,7 +111,7 @@ namespace alefbet::pctrl::bridge {
         snapshot.users.reserve(users.size());
 
         for(const auto& user : users) {
-            payload::UserSnapshot entry;
+            UserSnapshot entry;
             entry.uid = helpers::accountUidToString(user.uid);
             entry.nickname = user.nickname;
             entry.usedMinutes = helpers::getUserUsageTimeForToday(user.uid);

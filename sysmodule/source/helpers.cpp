@@ -1062,4 +1062,141 @@ namespace alefbet::pctrl::helpers {
 
         return usage_time_in_minutes;
     }
+
+    /*! @brief Retrieves the list of the console users with their nickname.
+     *
+     * The overlay has its own implementation (it is a separate component); the
+     * sysmodule needs it to publish one entity set per user to Home Assistant.
+     *
+     * @return The list of valid users, empty on error.
+     */
+    std::vector<structs::UserData> getUsersList() {
+        std::vector<structs::UserData> users;
+
+        ::Result rc = accountInitialize(AccountServiceType_Administrator);
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not connect to the account service (%i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
+            return users;
+        }
+
+        AccountUid uids[ACC_USER_LIST_SIZE] = {0};
+        s32 count = 0;
+        rc = accountListAllUsers(uids, ACC_USER_LIST_SIZE, &count);
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not enumerate the users (%i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
+            accountExit();
+            return users;
+        }
+
+        for(s32 i = 0 ; i < count ; i++) {
+            structs::UserData user = getUserFromAccountUid(uids[i]);
+            if(user.isValid()) {
+                users.push_back(user);
+            }
+        }
+
+        accountExit();
+        logDebug("[Helpers] %i user(s) found\n", static_cast<int>(users.size()));
+
+        return users;
+    }
+
+    /*! @brief Tells whether the parental control service is enabled.
+     *
+     * @return true when the service is enabled (the default when the setting is absent).
+     */
+    bool isEnabled() {
+        auto& settings = loadSettings();
+        return !settings.contains(SETTING_ENABLED) || settings[SETTING_ENABLED].int_value != 0;
+    }
+
+    /*! @brief Enables or disables the parental control service.
+     *
+     * @param enabled The new state.
+     */
+    void setEnabled(bool enabled) {
+        auto& settings = loadSettings();
+        Setting& setting = settings[SETTING_ENABLED];
+        setting.key = SETTING_ENABLED;
+        setting.type = INTEGER;
+        setting.int_value = enabled ? 1 : 0;
+
+        saveSettings();
+        logInfo("[Helpers] Parental control %s\n", enabled ? "enabled" : "disabled");
+    }
+
+    /*! @brief Retrieves the extra minutes granted to a user for the current day.
+     *
+     * The bonus is stored with the date it was granted on: it is ignored when
+     * the date changes, so it does not carry over to the next day.
+     *
+     * @param userId The user ID string.
+     * @return The bonus in minutes (0 if none or if it was granted another day).
+     */
+    u16 getBonusTimeForUser(const std::string& userId) {
+        auto& settings = loadSettings();
+
+        if(!settings.contains(SETTING_BONUS_TIME_DATE) || !settings.contains(SETTING_BONUS_TIME_USERS)) {
+            return 0;
+        }
+
+        if(settings[SETTING_BONUS_TIME_DATE].string_value != today()) {
+            return 0;
+        }
+
+        const auto values = core::deserializeUserValues(settings[SETTING_BONUS_TIME_USERS].string_value);
+        const auto it = values.find(userId);
+        return it == values.end() ? 0 : it->second;
+    }
+
+    /*! @brief Grants extra minutes to a user for the current day.
+     *
+     * @param userId The user ID string.
+     * @param minutes The number of minutes to add.
+     */
+    void addBonusTimeForUser(const std::string& userId, u16 minutes) {
+        auto& settings = loadSettings();
+
+        std::map<std::string, u16> values;
+        if(settings.contains(SETTING_BONUS_TIME_USERS)) {
+            values = core::deserializeUserValues(settings[SETTING_BONUS_TIME_USERS].string_value);
+        }
+
+        // A bonus is only valid for the day it was granted on
+        const auto currentDate = today();
+        const bool sameDay = settings.contains(SETTING_BONUS_TIME_DATE) &&
+                             settings[SETTING_BONUS_TIME_DATE].string_value == currentDate;
+        if(!sameDay) {
+            values.clear();
+        }
+
+        const u32 total = static_cast<u32>(values[userId]) + static_cast<u32>(minutes);
+        values[userId] = static_cast<u16>(std::min<u32>(total, 1440));
+
+        Setting dateSetting = {};
+        dateSetting.key = SETTING_BONUS_TIME_DATE;
+        dateSetting.type = STRING;
+        dateSetting.string_value = currentDate;
+        settings[SETTING_BONUS_TIME_DATE] = dateSetting;
+
+        Setting valuesSetting = {};
+        valuesSetting.key = SETTING_BONUS_TIME_USERS;
+        valuesSetting.type = STRING;
+        valuesSetting.string_value = core::serializeUserValues(values);
+        settings[SETTING_BONUS_TIME_USERS] = valuesSetting;
+
+        saveSettings();
+        logInfo("[Helpers] %u bonus minute(s) granted to %s (total %u)\n", minutes, userId.c_str(), values[userId]);
+    }
+
+    /*! @brief Retrieves the daily limit including the bonus granted for today.
+     *
+     * @param userId The user ID string.
+     * @return The effective daily limit in minutes.
+     */
+    u16 getEffectiveDailyLimit(const std::string& userId) {
+        const u32 limit = static_cast<u32>(getDailyLimitForUser(userId)) +
+                          static_cast<u32>(getBonusTimeForUser(userId));
+        return static_cast<u16>(std::min<u32>(limit, 1440));
+    }
 }

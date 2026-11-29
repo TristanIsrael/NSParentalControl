@@ -27,6 +27,8 @@ const StringMap& french() {
         {"Parental control enabled", "Contrôle parental activé"},
         {"%s left", "Il reste %s"},
         {"This game is not allowed", "Ce jeu n'est pas autorisé"},
+        {"%s settings updated remotely", "Réglages de %s mis à jour à distance"},
+        {"Parental control settings updated remotely", "Réglages du contrôle parental mis à jour à distance"},
         {"h", "h"},
         {"mn", " min"}
     };

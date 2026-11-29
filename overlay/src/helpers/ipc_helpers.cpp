@@ -410,6 +410,53 @@ namespace alefbet::pctrl::ipc {
         return true;
     }
 
+    /*! @brief Gets the Home Assistant bridge state via IPC.
+     * @return A bitmask: bit 0 enabled, bit 1 remote management allowed, bit 2 connected. */
+    u32 getBridgeStatus() {
+        logDebug("[IPC] Getting bridge status\n");
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return 0;
+        }
+
+        u32 status = 0;
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::GetBridgeStatus, status);
+
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while getting the bridge status.\n");
+            return 0;
+        }
+
+        return status;
+    }
+
+    /*! @brief Enables or disables the remote settings (Home Assistant) via IPC.
+     * @param enabled Whether remote changes are allowed.
+     * @return true if successful, false otherwise. */
+    bool setRemoteManagement(bool enabled) {
+        logDebug("[IPC] Setting remote management %s\n", enabled ? "enabled" : "disabled");
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return false;
+        }
+
+        u8 value = enabled ? 1 : 0;
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchIn(&service, (u32)Ipc::Command::SetRemoteManagement, value);
+
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while changing the remote management state.\n");
+            return false;
+        }
+
+        return true;
+    }
+
     /*! @brief Gets the current enabled state of the service via IPC.
      * @return true if the service is enabled, false otherwise. */
     bool isEnabled() {

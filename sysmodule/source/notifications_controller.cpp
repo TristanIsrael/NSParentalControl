@@ -57,3 +57,11 @@ void NotificationsController::notifyRemainingSeconds(int remainingSeconds)
     UltraHandInterface::drawAttention();
     UltraHandInterface::writeNotification(message);
 }
+
+/*! @brief Sends an attention notification telling that the settings were changed remotely.
+ * @param message The (already translated) message to display. */
+void NotificationsController::notifyRemoteSettingsChanged(const std::string& message)
+{
+    UltraHandInterface::drawAttention();
+    UltraHandInterface::writeNotification(message);
+}

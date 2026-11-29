@@ -24,6 +24,10 @@
 //#include "gui_controller.h"
 //#include "pctrl_screen.hpp"
 
+namespace alefbet::pctrl::bridge {
+    class Bridge;
+}
+
 namespace alefbet::pctrl::srv {
 
     class Monitor;
@@ -41,6 +45,10 @@ namespace alefbet::pctrl::srv {
 
             void setMonitor(Monitor* monitor) {
                 monitor_ = monitor;
+            }
+
+            void setBridge(bridge::Bridge* bridge) {
+                bridge_ = bridge;
             }
 
             void showScreenTimeout(u64 targetPid, const std::function<bool()>& stillBlocked = nullptr);
@@ -90,6 +98,9 @@ namespace alefbet::pctrl::srv {
             Ipc::Result cancelScreenTimeout(Ipc::Request*);
             Ipc::Result getAdjustedCurrentTime(Ipc::Request*);            
 
+            Ipc::Result getBridgeStatus(Ipc::Request*);
+            Ipc::Result setRemoteManagement(Ipc::Request*);
+
         private:
             bool is_ready_ = false;
             bool session_opened_ = false;
@@ -97,6 +108,7 @@ namespace alefbet::pctrl::srv {
             //GuiController gui_;
             bool enabled_ = true;
             Monitor* monitor_ = nullptr;
+            bridge::Bridge* bridge_ = nullptr;
             std::atomic<bool> timeout_cancelled_ = false;
             u64 timeout_target_pid_ = 0;
     };

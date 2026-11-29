@@ -46,8 +46,7 @@ const StringMap& french() {
         {"Remaining: ", "Restant : "},
         {"No user / app started", "Aucun utilisateur ou jeu actif"},
         {"Debug", "Débogage"},
-        {"Admin", "Admin"},
-        // Admin menu
+        {"Admin", "Admin"},        // Admin menu
         {"State", "État"},
         {"Enabled", "Activé"},
         {"Disabled", "Désactivé"},
@@ -71,6 +70,7 @@ const StringMap& french() {
         {"Blocked games for ", "Jeux bloqués pour "},
         {"Blocked", "Bloqué"},
         {"Allowed", "Autorisé"},
+        {"Remote settings", "Réglages distants"},
         {"No game installed", "Aucun jeu installé"},
         {"Today", "Aujourd'hui"},
         {"Usage", "Utilisation"},

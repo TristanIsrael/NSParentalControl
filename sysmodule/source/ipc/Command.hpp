@@ -37,7 +37,9 @@ namespace Ipc {
         GetBedtime,                 /*! Gets the bed time for a user */
         SetGameStartTime,           /*! Sets the earliest allowed play time for a user */
         GetGameStartTime,           /*! Gets the earliest allowed play time for a user */
-        GetAdjustedCurrentTime      /*! Gets the current time adjusted for time jumps */
+        GetAdjustedCurrentTime,     /*! Gets the current time adjusted for time jumps */
+        GetBridgeStatus,            /*! Returns the Home Assistant bridge state: bit 0 enabled, bit 1 remote management allowed, bit 2 connected. */
+        SetRemoteManagement         /*! Enables or disables the remote settings (Home Assistant). Argument: u8 (0 or 1). */
     };
 
 
@@ -77,6 +79,8 @@ namespace Ipc {
             case Command::SetGameStartTime: return "SetGameStartTime";
             case Command::GetGameStartTime: return "GetGameStartTime";
             case Command::GetAdjustedCurrentTime: return "GetAdjustedCurrentTime";
+            case Command::GetBridgeStatus: return "GetBridgeStatus";
+            case Command::SetRemoteManagement: return "SetRemoteManagement";
             default: return "Unknown";
         }
     };

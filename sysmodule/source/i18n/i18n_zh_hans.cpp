@@ -27,6 +27,8 @@ const StringMap& chineseSimplified() {
         {"Parental control enabled", "家长控制已启用"},
         {"%s left", "剩余 %s"},
         {"This game is not allowed", "此游戏不允许"},
+        {"%s settings updated remotely", "已远程更新 %s 的设置"},
+        {"Parental control settings updated remotely", "已远程更新家长控制设置"},
         {"h", "小时"},
         {"mn", "分钟"}
     };

@@ -104,6 +104,21 @@ void AdminMenuPanel::rebuildUI() {
         return true;
     });
 
+    // Remote settings (Home Assistant), only when the bridge is configured
+    const u32 bridgeStatus = ipc::getBridgeStatus();
+    if((bridgeStatus & 0x01) != 0) {
+        const bool remoteManagement = (bridgeStatus & 0x02) != 0;
+        auto entryRemote = new tsl::elm::ToggleListItem(tr("Remote settings"), remoteManagement, tr("Allowed"), tr("Blocked"));
+        rootList_->addItem(entryRemote);
+        entryRemote->setStateChangedListener([entryRemote](bool enabled) -> bool {
+            bool res = ipc::setRemoteManagement(enabled);
+            if(!res) {
+                entryRemote->setState(!entryRemote->getState());
+            }
+            return true;
+        });
+    }
+
     // Setup PIN
     auto entrySetPin = new tsl::elm::ListItem(tr("Set PIN"));
     rootList_->addItem(entrySetPin);

@@ -1,0 +1,326 @@
+/*
+ * NS Parental Control
+ * Copyright (C) 2025 Tristan Israël
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "test_framework.h"
+#include "bridge/bridge_payload.h"
+#include "bridge/json.h"
+
+#include <string>
+
+using namespace alefbet::pctrl::bridge;
+using namespace alefbet::pctrl::bridge::payload;
+
+namespace {
+
+    BridgeConfig makeConfig() {
+        BridgeConfig config;
+        config.enabled = true;
+        config.remoteManagement = true;
+        config.brokerHost = "192.168.1.10";
+        config.brokerPort = 1883;
+        config.baseTopic = "pctrl";
+        config.discoveryPrefix = "homeassistant";
+        config.token = "secret-token-1234";
+        return config;
+    }
+
+    UserSnapshot makeUser() {
+        UserSnapshot user;
+        user.uid = "1234:5678";
+        user.nickname = "Luis";
+        user.usedMinutes = 30;
+        user.dailyLimit = 120;
+        user.bonusMinutes = 15;
+        user.bedtime = 21 * 60 + 30;
+        user.gameStart = 7 * 60;
+        return user;
+    }
+
+    Snapshot makeSnapshot() {
+        Snapshot snapshot;
+        snapshot.enabled = true;
+        snapshot.remoteManagement = true;
+        snapshot.version = "2.5";
+        snapshot.currentUser = "Luis";
+        snapshot.currentUserUid = "1234:5678";
+        snapshot.runningTitle = "Mario Kart 8";
+        snapshot.runningTitleId = "0100152000022000";
+        snapshot.users.push_back(makeUser());
+        return snapshot;
+    }
+
+    const std::string* findState(const std::vector<TopicValue>& messages, const std::string& topic) {
+        for(const auto& message : messages) {
+            if(message.topic == topic) {
+                return &message.payload;
+            }
+        }
+        return nullptr;
+    }
+
+}
+
+TEST(discovery_topic_uses_prefix) {
+    CHECK_EQ(discoveryTopic(makeConfig()), std::string("homeassistant/device/pctrl_switch/config"));
+}
+
+TEST(availability_topic_uses_base_topic) {
+    CHECK_EQ(availabilityTopic(makeConfig()), std::string("pctrl/availability"));
+}
+
+TEST(discovery_payload_is_valid_json) {
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig());
+    CHECK_TRUE(!payload.empty());
+
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    CHECK_TRUE(root.isObject());
+    CHECK_TRUE(root.get("dev") != nullptr);
+    CHECK_TRUE(root.get("o") != nullptr);
+    CHECK_TRUE(root.get("cmps") != nullptr);
+    CHECK_EQ(root.getString("avty_t"), std::string("pctrl/availability"));
+}
+
+TEST(discovery_payload_exposes_global_entities) {
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig());
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    CHECK_TRUE(components->get("enabled") != nullptr);
+    CHECK_TRUE(components->get("current_user") != nullptr);
+    CHECK_TRUE(components->get("running_game") != nullptr);
+    CHECK_TRUE(components->get("remote_management") != nullptr);
+
+    const json::Value* enabled = components->get("enabled");
+    CHECK_EQ(enabled->getString("p"), std::string("switch"));
+    CHECK_EQ(enabled->getString("cmd_t"), std::string("pctrl/cmd/enabled"));
+    CHECK_TRUE(enabled->getString("pl_on").find("secret-token-1234") != std::string::npos);
+}
+
+TEST(discovery_payload_exposes_one_set_per_user) {
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig());
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    CHECK_TRUE(components->get("u_1234_5678_used") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_remaining") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bonus") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_limit") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bedtime") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_start") != nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bonus_add") != nullptr);
+
+    const json::Value* limit = components->get("u_1234_5678_limit");
+    CHECK_EQ(limit->getString("p"), std::string("number"));
+    CHECK_EQ(limit->getString("cmd_t"), std::string("pctrl/cmd/1234:5678/limit"));
+    CHECK_EQ(limit->getInt("max"), 1440);
+    CHECK_EQ(limit->getString("default_entity_id"), std::string("number.pctrl_1234_5678_limit"));
+}
+
+TEST(discovery_payload_has_no_leftover_placeholder_when_token_is_empty) {
+    auto config = makeConfig();
+    config.token.clear();
+    const auto payload = buildDiscovery(makeSnapshot(), config);
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    // The payload is still valid JSON, the token is simply empty
+    CHECK_TRUE(payload.find("secret-token") == std::string::npos);
+}
+
+TEST(discovery_payload_escapes_the_nickname) {
+    auto snapshot = makeSnapshot();
+    snapshot.users[0].nickname = "Lu\"is\\";
+    const auto payload = buildDiscovery(snapshot, makeConfig());
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+    const json::Value* used = components->get("u_1234_5678_used");
+    CHECK_TRUE(used != nullptr);
+    if(used == nullptr) return;
+    CHECK_EQ(used->getString("name"), std::string("Lu\"is\\ used today"));
+}
+
+TEST(state_topics_and_values) {
+    const auto messages = buildStates(makeSnapshot(), makeConfig());
+    const auto* remaining = findState(messages, "pctrl/state/1234:5678/remaining");
+    const auto* limit = findState(messages, "pctrl/state/1234:5678/limit");
+    const auto* used = findState(messages, "pctrl/state/1234:5678/used");
+    const auto* bonus = findState(messages, "pctrl/state/1234:5678/bonus");
+    const auto* bedtime = findState(messages, "pctrl/state/1234:5678/bedtime");
+
+    CHECK_TRUE(remaining != nullptr);
+    CHECK_TRUE(limit != nullptr);
+    CHECK_TRUE(used != nullptr);
+    CHECK_TRUE(bonus != nullptr);
+    CHECK_TRUE(bedtime != nullptr);
+    if(remaining == nullptr || limit == nullptr || used == nullptr || bonus == nullptr || bedtime == nullptr) return;
+
+    CHECK_EQ(*limit, std::string("120"));
+    CHECK_EQ(*used, std::string("30"));
+    CHECK_EQ(*bonus, std::string("15"));
+    CHECK_EQ(*remaining, std::string("105")); // 120 + 15 - 30
+    CHECK_EQ(*bedtime, std::string("21:30:00"));
+}
+
+TEST(state_remaining_never_negative) {
+    auto snapshot = makeSnapshot();
+    snapshot.users[0].usedMinutes = 500;
+    const auto messages = buildStates(snapshot, makeConfig());
+    const auto* remaining = findState(messages, "pctrl/state/1234:5678/remaining");
+    CHECK_TRUE(remaining != nullptr);
+    if(remaining == nullptr) return;
+    CHECK_EQ(*remaining, std::string("0"));
+}
+
+TEST(state_running_game_is_none_when_idle) {
+    auto snapshot = makeSnapshot();
+    snapshot.runningTitle.clear();
+    snapshot.currentUser.clear();
+    const auto messages = buildStates(snapshot, makeConfig());
+    const auto* game = findState(messages, "pctrl/state/running_game");
+    const auto* user = findState(messages, "pctrl/state/current_user");
+    CHECK_TRUE(game != nullptr);
+    CHECK_TRUE(user != nullptr);
+    if(game == nullptr || user == nullptr) return;
+    CHECK_EQ(*game, std::string("none"));
+    CHECK_EQ(*user, std::string("none"));
+}
+
+TEST(decode_topic_daily_limit) {
+    const auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(command.kind == CommandKind::DailyLimit);
+    CHECK_EQ(command.uid, std::string("1234:5678"));
+}
+
+TEST(decode_topic_all_kinds) {
+    CHECK_TRUE(decodeTopic("pctrl/cmd/1234:5678/bedtime", makeConfig()).kind == CommandKind::Bedtime);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/1234:5678/start", makeConfig()).kind == CommandKind::GameStart);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/1234:5678/bonus", makeConfig()).kind == CommandKind::Bonus);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/enabled", makeConfig()).kind == CommandKind::Enabled);
+}
+
+TEST(decode_topic_rejects_unknown_topics) {
+    CHECK_TRUE(decodeTopic("pctrl/cmd/1234:5678/unknown", makeConfig()).kind == CommandKind::None);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/", makeConfig()).kind == CommandKind::None);
+    CHECK_TRUE(decodeTopic("other/cmd/1234:5678/limit", makeConfig()).kind == CommandKind::None);
+    CHECK_TRUE(decodeTopic("pctrl/state/enabled", makeConfig()).kind == CommandKind::None);
+}
+
+TEST(decode_payload_accepts_the_configured_token) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":90}", makeConfig()));
+    CHECK_TRUE(command.authorized);
+    CHECK_EQ(command.value, 90);
+}
+
+TEST(decode_payload_rejects_a_wrong_token) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"nope\",\"value\":90}", makeConfig()));
+    CHECK_TRUE(!command.authorized);
+    CHECK_EQ(command.error, std::string("invalid token"));
+}
+
+TEST(decode_payload_rejects_a_missing_token) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(!decodePayload(command, "{\"value\":90}", makeConfig()));
+    CHECK_TRUE(!command.authorized);
+}
+
+TEST(decode_payload_rejects_an_empty_configured_token) {
+    auto config = makeConfig();
+    config.token.clear();
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"\",\"value\":90}", config));
+    CHECK_TRUE(!command.authorized);
+}
+
+TEST(decode_payload_limit_accepts_a_float_rendered_by_home_assistant) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":75.0}", makeConfig()));
+    CHECK_EQ(command.value, 75);
+}
+
+TEST(decode_payload_limit_range_is_enforced) {
+    auto config = makeConfig();
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":1441}", config));
+    CHECK_EQ(command.error, std::string("limit out of range"));
+
+    command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":-5}", config));
+}
+
+TEST(decode_payload_bonus_defaults_to_fifteen_minutes) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/bonus", makeConfig());
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\"}", makeConfig()));
+    CHECK_EQ(command.value, 15);
+}
+
+TEST(decode_payload_bonus_rejects_an_absurd_value) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/bonus", makeConfig());
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":5000}", makeConfig()));
+}
+
+TEST(decode_payload_time_accepts_seconds_and_minutes) {
+    auto config = makeConfig();
+
+    auto command = decodeTopic("pctrl/cmd/1234:5678/bedtime", config);
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"21:30:00\"}", config));
+    CHECK_EQ(command.value, 21 * 60 + 30);
+
+    command = decodeTopic("pctrl/cmd/1234:5678/start", config);
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"07:05\"}", config));
+    CHECK_EQ(command.value, 7 * 60 + 5);
+}
+
+TEST(decode_payload_time_rejects_invalid_values) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/bedtime", makeConfig());
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"24:00:00\"}", makeConfig()));
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"9pm\"}", makeConfig()));
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":90}", makeConfig()));
+}
+
+TEST(decode_payload_enabled_accepts_on_and_numbers) {
+    auto config = makeConfig();
+
+    auto command = decodeTopic("pctrl/cmd/enabled", config);
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":1}", config));
+    CHECK_EQ(command.value, 1);
+
+    command = decodeTopic("pctrl/cmd/enabled", config);
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":0}", config));
+    CHECK_EQ(command.value, 0);
+}
+
+TEST(decode_payload_rejects_malformed_json) {
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
+    CHECK_TRUE(!decodePayload(command, "{not json", makeConfig()));
+    CHECK_EQ(command.error, std::string("invalid payload"));
+}
+
+int main() {
+    return ::tf::runAll();
+}

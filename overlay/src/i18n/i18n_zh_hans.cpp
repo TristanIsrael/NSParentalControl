@@ -71,6 +71,7 @@ const StringMap& chineseSimplified() {
         {"Blocked games for ", "已屏蔽的游戏："},
         {"Blocked", "已屏蔽"},
         {"Allowed", "允许"},
+        {"Remote settings", "远程设置"},
         {"No game installed", "未安装游戏"},
         {"Today", "今天"},
         {"Usage", "已使用"},

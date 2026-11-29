@@ -75,6 +75,10 @@ namespace alefbet::pctrl::ipc {
     bool isDebugLogEnabled();
     bool enableDebugLog(bool enable);
 
+    // Home Assistant bridge
+    u32 getBridgeStatus();
+    bool setRemoteManagement(bool enabled);
+
     std::string getVersion();    
 
     u16 getAdjustedCurrentTime();

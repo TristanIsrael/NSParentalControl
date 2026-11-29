@@ -30,6 +30,7 @@
 #include "database/history_db.h"
 #include "database/settings_db.h"
 #include "monitor.h"
+#include "bridge/bridge.h"
 #include "notifications_controller.h"
 
 using namespace alefbet::pctrl::logger;
@@ -964,6 +965,12 @@ namespace alefbet::pctrl::srv {
             case Ipc::Command::GetAdjustedCurrentTime: {
                 return getAdjustedCurrentTime(request);
             }
+            case Ipc::Command::GetBridgeStatus: {
+                return getBridgeStatus(request);
+            }
+            case Ipc::Command::SetRemoteManagement: {
+                return setRemoteManagement(request);
+            }
             default: {
                 logError("[Service] command %i not supported.\n", request->cmd());                
                 return Ipc::Result::BadInput;
@@ -994,6 +1001,53 @@ namespace alefbet::pctrl::srv {
         const auto adjustedTime = monitor_->getAdjustedCurrentTime();
         request->appendReplyValue(adjustedTime);
         
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Returns the Home Assistant bridge state as a bitmask.
+     *
+     * Bit 0: the bridge is configured and enabled. Bit 1: the remote
+     * management is allowed. Bit 2: an MQTT session is established.
+     *
+     * @param request IPC request.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::getBridgeStatus(Ipc::Request* request) {
+        u32 status = 0;
+
+        if(bridge_ != nullptr) {
+            const auto bridgeStatus = bridge_->status();
+            status |= bridgeStatus.enabled ? 0x01 : 0;
+            status |= bridgeStatus.remoteManagement ? 0x02 : 0;
+            status |= bridgeStatus.connected ? 0x04 : 0;
+        }
+
+        request->appendReplyValue(status);
+
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Enables or disables the remote settings (Home Assistant).
+     *
+     * @param request IPC request containing the new state as a u8.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::setRemoteManagement(Ipc::Request* request) {
+        u8 enabled = 0;
+
+        Ipc::Result rc = request->readRequestValue(enabled);
+        if(rc != Ipc::Result::Ok) {
+            logError("[Service] Could not read request value (remote management)\n");
+            return rc;
+        }
+
+        if(bridge_ == nullptr) {
+            logError("[Service] Bridge not initialized\n");
+            return Ipc::Result::Error;
+        }
+
+        bridge_->setRemoteManagement(enabled != 0);
+
         return Ipc::Result::Ok;
     }
 

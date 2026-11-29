@@ -35,7 +35,7 @@ namespace alefbet::pctrl::bridge {
     struct BridgeConfig {
         bool enabled = false;                 ///< Connects to the broker and publishes the state.
         bool remoteManagement = false;        ///< Accepts write commands (opt-in from the console).
-        std::string brokerHost;               ///< Broker address (IPv4 address or host name).
+        std::string brokerHost;               ///< Broker address (dotted IPv4 address).
         std::uint16_t brokerPort = 1883;      ///< Broker TCP port.
         std::string username;                 ///< Broker user name (empty = anonymous).
         std::string password;                 ///< Broker password.

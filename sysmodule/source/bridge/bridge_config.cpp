@@ -108,7 +108,7 @@ namespace alefbet::pctrl::bridge {
         }
 
         out = config;
-        logInfo("[Bridge] Configuration loaded (enabled=%s, remote management=%s, broker=%s:%u)\n",
+        logDebug("[Bridge] Configuration loaded (enabled=%s, remote management=%s, broker=%s:%u)\n",
                 config.enabled ? "yes" : "no",
                 config.remoteManagement ? "yes" : "no",
                 config.brokerHost.c_str(),

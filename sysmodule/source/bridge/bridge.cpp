@@ -35,6 +35,9 @@ namespace {
     /*! @brief Delay before a new connection attempt when the broker is unreachable. */
     constexpr std::uint64_t kReconnectDelayNs = 5'000'000'000ULL;
 
+    /*! @brief Period of the configuration file check while the bridge is idle. */
+    constexpr std::uint64_t kIdleConfigCheckNs = 15'000'000'000ULL;
+
     /*! @brief Period of the configuration file check while connected. */
     constexpr std::uint64_t kConfigCheckPeriodNs = 30'000'000'000ULL;
 
@@ -61,8 +64,19 @@ namespace alefbet::pctrl::bridge {
             return;
         }
 
-        std::lock_guard<std::mutex> lock(configMutex_);
-        config_ = loaded;
+        {
+            std::lock_guard<std::mutex> lock(configMutex_);
+            if(config_ == loaded) {
+                return;
+            }
+            config_ = loaded;
+        }
+
+        logInfo("[Bridge] Configuration loaded (enabled=%s, remote management=%s, broker=%s:%u)\n",
+                loaded.enabled ? "yes" : "no",
+                loaded.remoteManagement ? "yes" : "no",
+                loaded.brokerHost.c_str(),
+                static_cast<unsigned>(loaded.brokerPort));
     }
 
     /*! @brief Returns the configured state and the live connection state. */
@@ -315,7 +329,7 @@ namespace alefbet::pctrl::bridge {
             }
 
             if(!config.isUsable()) {
-                svcSleepThread(kReconnectDelayNs);
+                svcSleepThread(kIdleConfigCheckNs);
                 loadConfiguration();
                 continue;
             }

@@ -26,7 +26,6 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -43,10 +42,11 @@ namespace {
         return armTicksToNs(armGetSystemTick());
     }
 
-    /*! @brief Parses a dotted IPv4 address without any DNS query.
+    /*! @brief Parses a dotted IPv4 address.
      *
-     * A host name is resolved with gethostbyname (the Home Assistant broker is
-     * normally addressed by its LAN IP, so no query is made in practice).
+     * Only literal addresses are accepted: the resolver of the Switch is
+     * provided by libnx but its headers are not part of the application SDK, and
+     * the broker of a Home Assistant installation has a stable LAN address.
      */
     bool resolveIpv4(const std::string& host, struct in_addr& out) {
         unsigned a = 0, b = 0, c = 0, d = 0;
@@ -58,13 +58,7 @@ namespace {
             return true;
         }
 
-        struct hostent* entry = ::gethostbyname(host.c_str());
-        if(entry == nullptr || entry->h_addrtype != AF_INET || entry->h_length != 4 || entry->h_addr_list[0] == nullptr) {
-            return false;
-        }
-
-        std::memcpy(&out, entry->h_addr_list[0], sizeof(struct in_addr));
-        return true;
+        return false;
     }
 
     /*! @brief Waits for an event on a single descriptor. */
@@ -138,7 +132,7 @@ namespace alefbet::pctrl::bridge::net {
 
         struct in_addr address = {};
         if(!resolveIpv4(host, address)) {
-            logError("[Bridge] Could not resolve the broker address '%s'\n", host.c_str());
+            logError("[Bridge] Invalid broker address '%s' (an IPv4 address is required)\n", host.c_str());
             return false;
         }
 

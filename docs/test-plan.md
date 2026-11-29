@@ -154,12 +154,34 @@ Test result codes: **PASS / FAIL / BLOCKED / NEEDS-CONFIRMATION**.
 | J4 | Unblock X for User A, launch X with User A | No block |
 | J5 | Block X for User A, reboot, reopen the panel | X is still `Blocked` for User A |
 
+### K. Home Assistant bridge (2.5)
+
+Setup used below: Mosquitto add-on, `bridge.json` with `enabled: true`,
+`remote_management: false`, the broker IPv4 address, a Mosquitto login and a
+token. See `docs/home-assistant.md`.
+
+| ID | Steps | Expected |
+|---|---|---|
+| K1 | No `bridge.json` (fresh install) | The log has no `[Bridge]` error loop; the console works exactly as before; no MQTT connection |
+| K2 | `enabled: true`, valid broker, console awake for 1 min | Broker log shows the client `switch-pctrl`; `pctrl/#` shows `online`, the discovery payload and the state topics (retained) |
+| K3 | Open Home Assistant → Devices & services → MQTT | A `Parental Control` device exists with one set of entities per console user |
+| K4 | Change `number.pctrl_<uid>_limit` with remote management `Blocked` | The value snaps back; the log shows `Remote management is disabled, command ignored` |
+| K5 | Admin → `Remote settings` → `Allowed`, then change the limit in Home Assistant | The limit is applied on the console (Admin → `Set limits`), a notification appears, the log shows `Daily limit of <user> changed remotely: X -> Y` |
+| K6 | Press `Add 15 minutes` for a user | The remaining time increases by 15 min; after a reboot the bonus is still there; the next day the bonus is 0 |
+| K7 | Set the bed time / play start from Home Assistant | The playtime window is applied (a game launched outside it is stopped) |
+| K8 | Toggle `switch.pctrl_enabled` from Home Assistant | The parental control is enabled/disabled on the console (Admin → `State`) |
+| K9 | Put the console to sleep | Entities become `offline`; when it wakes up the bridge reconnects within ~5 s and the state is published again |
+| K10 | Stop the broker for 2 min, then restart it | The console keeps enforcing the rules; the bridge reconnects and republishes the discovery and the state |
+| K11 | Send a command with a wrong token | Rejected, log `Command rejected ... invalid token`, no setting changed |
+| K12 | Add a new console user, wait one state interval | A new set of entities appears without restarting Home Assistant |
+
 ## 4. Acceptance criteria
 
 The feature is accepted when:
 
 1. All tests of sections **A, B, C, E, F, G** are PASS.
 2. All tests of sections **D, H, I** are PASS, except items marked **NEEDS-CONFIRMATION** which must have an explicit maintainer decision recorded (and the behavior documented in `docs/playtime-window.md` accordingly).
+3. For the Home Assistant bridge, K1, K2, K3, K5, K6 and K10 are PASS; the others are PASS with a broker available.
 3. No regression in section I.
 4. `sysmodule.log` at DEBUG level shows consistent window/tamper lines for every blocked session (no missing log, no crash, no duplicated entries per minute).
 
@@ -180,5 +202,8 @@ In addition to the on-device cases of sections 3–5, the logic is covered by co
 | `tests/command_test.cpp` | Host — `make -C tests` | IPC command contract: command count, first/last ordinals, `commandToString` covers every enumerator |
 | `tests/i18n_test.cpp` | Host — `make -C tests` | Translation module (sysmodule `i18n.{h,cpp}`): English/French strings, `%s` substitution, duration formatting in both languages, host fallback of `detectSystemLanguage()` |
 | `tests/switch_only_test.cpp` | Toolchain only — `make -C tests switch` (needs devkitPro, not run on the host) | Checks the libnx base types (`u8`/`u16`/`u32`/`u64`/`s32`/`s64`) have the target ABI sizes, and that the pure logic + command contract also build and run under the real AArch64 toolchain |
+| `tests/json_test.cpp` | Host — `make -C tests` | JSON writer/parser of the bridge: escaping, nested containers, unicode escapes incl. surrogate pairs, invalid/truncated input, depth and size limits |
+| `tests/mqtt_packet_test.cpp` | Host — `make -C tests` | MQTT 3.1.1 codec: remaining-length varint, exact CONNECT bytes, PUBLISH/SUBSCRIBE/PUBACK, round-trips, incomplete vs malformed packets |
+| `tests/bridge_payload_test.cpp` | Host — `make -C tests` | Discovery payload (valid JSON, one component per user, token template, escaped names), state topics, remaining time with bonus, command topic/payload decoding, token and range validation |
 
 The on-device **integration** tests — an IPC round-trip against the running service, `Monitor::loop` with real time/account, and actual game blocking — are the cases of sections 3–5 above. They require a console and cannot be compiled or run on the development host.

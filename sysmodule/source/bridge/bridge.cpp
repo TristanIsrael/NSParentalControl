@@ -90,7 +90,11 @@ namespace alefbet::pctrl::bridge {
         return result;
     }
 
-    /*! @brief Persists the opt-in and notifies the bridge thread. */
+    /*! @brief Persists the opt-in and notifies the bridge thread.
+     *
+     * The in-memory value is reverted when the file cannot be written, so the
+     * overlay switch and bridge.json can never disagree.
+     */
     bool Bridge::setRemoteManagement(bool enabled) {
         BridgeConfig config;
         {
@@ -100,10 +104,16 @@ namespace alefbet::pctrl::bridge {
         }
 
         const bool saved = BridgeConfigStore::save(config);
-        dirty_ = true;
+        if(!saved) {
+            std::lock_guard<std::mutex> lock(configMutex_);
+            config_.remoteManagement = !enabled;
+            logError("[Bridge] Remote management not persisted, change reverted\n");
+            return false;
+        }
 
-        logInfo("[Bridge] Remote management %s%s\n", enabled ? "enabled" : "disabled", saved ? "" : " (not persisted)");
-        return saved;
+        dirty_ = true;
+        logInfo("[Bridge] Remote management %s\n", enabled ? "enabled" : "disabled");
+        return true;
     }
 
     /*! @brief Builds the state published to Home Assistant.

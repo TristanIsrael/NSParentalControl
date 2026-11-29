@@ -763,7 +763,7 @@ namespace alefbet::pctrl::helpers {
         \brief Returns the list of blacklisted titles for a user
     */
     std::vector<u64> getBlacklistedTitlesForUser(const std::string& userId) {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
         if(!settings.contains(SETTING_BLACKLIST)) {
             return {};
         }
@@ -783,31 +783,29 @@ namespace alefbet::pctrl::helpers {
      * @param titleId The title ID to black list.
      */
     void addToBlacklist(const std::string& userId, u64 titleId) {
-        std::map<std::string, std::vector<u64>> blacklistMap;
-        
-        auto& settings = loadSettings();
-        if(settings.contains(SETTING_BLACKLIST)) {
-            blacklistMap = core::deserializeUserTitles(settings[SETTING_BLACKLIST].string_value);
-        }
+        updateSettings([&userId, titleId](Settings& settings) {
+            std::map<std::string, std::vector<u64>> blacklistMap;
+            if(settings.contains(SETTING_BLACKLIST)) {
+                blacklistMap = core::deserializeUserTitles(settings[SETTING_BLACKLIST].string_value);
+            }
 
-        auto& userTitles = blacklistMap[userId];
-        
-        const auto& title = std::find_if(userTitles.begin(), userTitles.end(), [titleId](u64 title) {
-            return title == titleId;
+            auto& userTitles = blacklistMap[userId];
+            const auto title = std::find_if(userTitles.begin(), userTitles.end(), [titleId](u64 title) {
+                return title == titleId;
+            });
+
+            if(title == userTitles.end()) {
+                logDebug("[Database] add title\n");
+                userTitles.push_back(titleId);
+            }
+
+            settings[SETTING_BLACKLIST] = Setting {
+                .key = SETTING_BLACKLIST,
+                .type = STRING,
+                .string_value = core::serializeUserTitles(blacklistMap)
+            };
+            return true;
         });
-
-        if(title == userTitles.end()) {
-            logDebug("[Database] add title\n");
-            userTitles.push_back(titleId);
-        }
-
-        Setting setting {
-            .key = SETTING_BLACKLIST,
-            .type = STRING,
-            .string_value = core::serializeUserTitles(blacklistMap)
-        };
-
-        saveSetting(setting);
     }
         
     /*! @brief Removes a title from the blacklist for a specific user.
@@ -816,36 +814,42 @@ namespace alefbet::pctrl::helpers {
      * @param titleId The title ID to remove from the blacklist.
      */
     void removeFromBlacklist(const std::string& userId, u64 titleId) {
-        std::map<std::string, std::vector<u64>> blacklistMap;
-        
-        auto& settings = loadSettings();
-        if(settings.contains(SETTING_BLACKLIST)) {
-            blacklistMap = core::deserializeUserTitles(settings[SETTING_BLACKLIST].string_value);
-        }
+        updateSettings([&userId, titleId](Settings& settings) {
+            if(!settings.contains(SETTING_BLACKLIST)) {
+                logDebug("[Helpers] Title %llu not found in blacklist\n", titleId);
+                return false;
+            }
 
-        auto& userTitles = blacklistMap[userId];
+            std::map<std::string, std::vector<u64>> blacklistMap =
+                core::deserializeUserTitles(settings[SETTING_BLACKLIST].string_value);
 
-        const auto& title = std::find_if(userTitles.begin(), userTitles.end(), [titleId](u64 title) {
-            return title == titleId;
+            auto userTitles = blacklistMap.find(userId);
+            if(userTitles == blacklistMap.end()) {
+                logDebug("[Helpers] Title %llu not found in blacklist\n", titleId);
+                return false;
+            }
+
+            const auto& title = std::find_if(userTitles->second.begin(), userTitles->second.end(), [titleId](u64 title) {
+                return title == titleId;
+            });
+
+            if(title == userTitles->second.end()) {
+                logDebug("[Helpers] Title %llu not found in blacklist\n", titleId);
+                return false;
+            }
+
+            logDebug("[Helpers]  Remove title\n");
+            userTitles->second.erase(std::remove_if(userTitles->second.begin(), userTitles->second.end(), [titleId](u64 title) {
+                return titleId == title;
+            }), userTitles->second.end());
+
+            settings[SETTING_BLACKLIST] = Setting {
+                .key = SETTING_BLACKLIST,
+                .type = STRING,
+                .string_value = core::serializeUserTitles(blacklistMap)
+            };
+            return true;
         });
-
-        if(title == userTitles.end()) {
-            logDebug("[Helpers] Title %llu not found in blacklist\n", titleId);
-            return;
-        }
-
-        logDebug("[Helpers]  Remove title\n");
-        userTitles.erase(std::remove_if(userTitles.begin(), userTitles.end(), [titleId](u64 title) {
-            return titleId == title;
-        }), userTitles.end());
-
-        Setting setting {
-            .key = SETTING_BLACKLIST,
-            .type = STRING,
-            .string_value = core::serializeUserTitles(blacklistMap)
-        };
-
-        saveSetting(setting);
     }
 
     static std::string serializeDailyLimits(const std::map<std::string, u16>& limitsMap) {
@@ -878,7 +882,7 @@ namespace alefbet::pctrl::helpers {
      * @return The daily limit in minutes, or 0 if not set.
      */
     u16 getDailyLimitForUser(const std::string& userId) {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
 
         if(!settings.contains(SETTING_DAILY_LIMIT_USERS)) {
             return 0;
@@ -906,22 +910,21 @@ namespace alefbet::pctrl::helpers {
      * @param limit_in_minutes The daily limit in minutes.
      */
     void setDailyLimitForUser(const std::string& userId, u16 limit_in_minutes) {
-        auto limitsMap = deserializeDailyLimits("");
-        
-        auto& settings = loadSettings();
-        if(settings.contains(SETTING_DAILY_LIMIT_USERS)) {
-            limitsMap = deserializeDailyLimits(settings[SETTING_DAILY_LIMIT_USERS].string_value);
-        }
+        updateSettings([&userId, limit_in_minutes](Settings& settings) {
+            std::map<std::string, u16> limitsMap;
+            if(settings.contains(SETTING_DAILY_LIMIT_USERS)) {
+                limitsMap = deserializeDailyLimits(settings[SETTING_DAILY_LIMIT_USERS].string_value);
+            }
 
-        limitsMap[userId] = limit_in_minutes;
+            limitsMap[userId] = limit_in_minutes;
 
-        Setting setting {
-            .key = SETTING_DAILY_LIMIT_USERS,
-            .type = STRING,
-            .string_value = serializeDailyLimits(limitsMap)
-        };
-
-        saveSetting(setting);
+            settings[SETTING_DAILY_LIMIT_USERS] = Setting {
+                .key = SETTING_DAILY_LIMIT_USERS,
+                .type = STRING,
+                .string_value = serializeDailyLimits(limitsMap)
+            };
+            return true;
+        });
     }
 
     /*! @brief Gets the bed time for a user
@@ -929,7 +932,7 @@ namespace alefbet::pctrl::helpers {
      * @param userId The user ID string.
      */
     u16 getBedtime(const std::string& userId) {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
 
         if(!settings.contains(SETTING_BEDTIME_USERS)) {
             return 0;
@@ -957,22 +960,21 @@ namespace alefbet::pctrl::helpers {
      * @param bedtime_in_minutes The bed time in minutes from midnight.
      */
     void setBedtime(const std::string& userId, u16 bedtime_in_minutes) {
-        auto limitsMap = deserializeBedtimes("");
-        
-        auto& settings = loadSettings();
-        if(settings.contains(SETTING_BEDTIME_USERS)) {
-            limitsMap = deserializeBedtimes(settings[SETTING_BEDTIME_USERS].string_value);
-        }
+        updateSettings([&userId, bedtime_in_minutes](Settings& settings) {
+            std::map<std::string, u16> bedtimesMap;
+            if(settings.contains(SETTING_BEDTIME_USERS)) {
+                bedtimesMap = deserializeBedtimes(settings[SETTING_BEDTIME_USERS].string_value);
+            }
 
-        limitsMap[userId] = bedtime_in_minutes;
+            bedtimesMap[userId] = bedtime_in_minutes;
 
-        Setting setting {
-            .key = SETTING_BEDTIME_USERS,
-            .type = STRING,
-            .string_value = serializeBedtimes(limitsMap)
-        };
-
-        saveSetting(setting);
+            settings[SETTING_BEDTIME_USERS] = Setting {
+                .key = SETTING_BEDTIME_USERS,
+                .type = STRING,
+                .string_value = serializeBedtimes(bedtimesMap)
+            };
+            return true;
+        });
     }
 
     /*! @brief Gets the earliest allowed play time for a user
@@ -980,7 +982,7 @@ namespace alefbet::pctrl::helpers {
       * @param userId The user ID string.
       */
     u16 getGameStartTime(const std::string& userId) {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
 
         if(!settings.contains(SETTING_GAME_START_USERS)) {
             return 0;
@@ -1008,22 +1010,21 @@ namespace alefbet::pctrl::helpers {
       * @param game_start_in_minutes The earliest allowed play time in minutes from midnight.
       */
     void setGameStartTime(const std::string& userId, u16 game_start_in_minutes) {
-        auto gameStartsMap = deserializeGameStartTimes("");
-        
-        auto& settings = loadSettings();
-        if(settings.contains(SETTING_GAME_START_USERS)) {
-            gameStartsMap = deserializeGameStartTimes(settings[SETTING_GAME_START_USERS].string_value);
-        }
+        updateSettings([&userId, game_start_in_minutes](Settings& settings) {
+            std::map<std::string, u16> gameStartsMap;
+            if(settings.contains(SETTING_GAME_START_USERS)) {
+                gameStartsMap = deserializeGameStartTimes(settings[SETTING_GAME_START_USERS].string_value);
+            }
 
-        gameStartsMap[userId] = game_start_in_minutes;
+            gameStartsMap[userId] = game_start_in_minutes;
 
-        Setting setting {
-            .key = SETTING_GAME_START_USERS,
-            .type = STRING,
-            .string_value = serializeGameStartTimes(gameStartsMap)
-        };
-
-        saveSetting(setting);
+            settings[SETTING_GAME_START_USERS] = Setting {
+                .key = SETTING_GAME_START_USERS,
+                .type = STRING,
+                .string_value = serializeGameStartTimes(gameStartsMap)
+            };
+            return true;
+        });
     }
 
     /*! @brief Encodes a 4-digit PIN vector into a comma-separated string.
@@ -1129,7 +1130,7 @@ namespace alefbet::pctrl::helpers {
      * @return true when the service is enabled (the default when the setting is absent).
      */
     bool isEnabled() {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
         return !settings.contains(SETTING_ENABLED) || settings[SETTING_ENABLED].int_value != 0;
     }
 
@@ -1138,13 +1139,11 @@ namespace alefbet::pctrl::helpers {
      * @param enabled The new state.
      */
     void setEnabled(bool enabled) {
-        auto& settings = loadSettings();
-        Setting& setting = settings[SETTING_ENABLED];
-        setting.key = SETTING_ENABLED;
-        setting.type = INTEGER;
-        setting.int_value = enabled ? 1 : 0;
-
-        saveSettings();
+        saveSetting(Setting {
+            .key = SETTING_ENABLED,
+            .type = INTEGER,
+            .int_value = static_cast<u64>(enabled ? 1 : 0)
+        });
         logInfo("[Helpers] Parental control %s\n", enabled ? "enabled" : "disabled");
     }
 
@@ -1157,7 +1156,7 @@ namespace alefbet::pctrl::helpers {
      * @return The bonus in minutes (0 if none or if it was granted another day).
      */
     u16 getBonusTimeForUser(const std::string& userId) {
-        auto& settings = loadSettings();
+        auto settings = loadSettings();
 
         if(!settings.contains(SETTING_BONUS_TIME_DATE) || !settings.contains(SETTING_BONUS_TIME_USERS)) {
             return 0;
@@ -1178,38 +1177,40 @@ namespace alefbet::pctrl::helpers {
      * @param minutes The number of minutes to add.
      */
     void addBonusTimeForUser(const std::string& userId, u16 minutes) {
-        auto& settings = loadSettings();
-
-        std::map<std::string, u16> values;
-        if(settings.contains(SETTING_BONUS_TIME_USERS)) {
-            values = core::deserializeUserValues(settings[SETTING_BONUS_TIME_USERS].string_value);
-        }
-
         // A bonus is only valid for the day it was granted on
         const auto currentDate = today();
-        const bool sameDay = settings.contains(SETTING_BONUS_TIME_DATE) &&
-                             settings[SETTING_BONUS_TIME_DATE].string_value == currentDate;
-        if(!sameDay) {
-            values.clear();
-        }
+        u16 totalAfter = 0;
 
-        const u32 total = static_cast<u32>(values[userId]) + static_cast<u32>(minutes);
-        values[userId] = static_cast<u16>(std::min<u32>(total, 1440));
+        updateSettings([&userId, minutes, &currentDate, &totalAfter](Settings& settings) {
+            std::map<std::string, u16> values;
+            if(settings.contains(SETTING_BONUS_TIME_USERS)) {
+                values = core::deserializeUserValues(settings[SETTING_BONUS_TIME_USERS].string_value);
+            }
 
-        Setting dateSetting = {};
-        dateSetting.key = SETTING_BONUS_TIME_DATE;
-        dateSetting.type = STRING;
-        dateSetting.string_value = currentDate;
-        settings[SETTING_BONUS_TIME_DATE] = dateSetting;
+            const bool sameDay = settings.contains(SETTING_BONUS_TIME_DATE) &&
+                                 settings[SETTING_BONUS_TIME_DATE].string_value == currentDate;
+            if(!sameDay) {
+                values.clear();
+            }
 
-        Setting valuesSetting = {};
-        valuesSetting.key = SETTING_BONUS_TIME_USERS;
-        valuesSetting.type = STRING;
-        valuesSetting.string_value = core::serializeUserValues(values);
-        settings[SETTING_BONUS_TIME_USERS] = valuesSetting;
+            const u32 total = static_cast<u32>(values[userId]) + static_cast<u32>(minutes);
+            values[userId] = static_cast<u16>(std::min<u32>(total, 1440));
+            totalAfter = values[userId];
 
-        saveSettings();
-        logInfo("[Helpers] %u bonus minute(s) granted to %s (total %u)\n", minutes, userId.c_str(), values[userId]);
+            settings[SETTING_BONUS_TIME_DATE] = Setting {
+                .key = SETTING_BONUS_TIME_DATE,
+                .type = STRING,
+                .string_value = currentDate
+            };
+            settings[SETTING_BONUS_TIME_USERS] = Setting {
+                .key = SETTING_BONUS_TIME_USERS,
+                .type = STRING,
+                .string_value = core::serializeUserValues(values)
+            };
+            return true;
+        });
+
+        logInfo("[Helpers] %u bonus minute(s) granted to %s (total %u)\n", minutes, userId.c_str(), totalAfter);
     }
 
     /*! @brief Retrieves the daily limit including the bonus granted for today.

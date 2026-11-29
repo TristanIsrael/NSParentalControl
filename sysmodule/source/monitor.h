@@ -18,6 +18,7 @@
 
 #pragma once
 #include <switch.h>
+#include <atomic>
 #include <mutex>
 #include "database/history.h"
 #include "service.h"
@@ -64,8 +65,8 @@ namespace alefbet::pctrl::srv {
 
         private:
             alefbet::pctrl::srv::Service* service_ = nullptr;
-            bool running_ = false;
-            bool notified_ = false;
+            std::atomic<bool> running_{false};
+            std::atomic<bool> notified_{false};
             u64 currentTitle_ = 0;
             std::mutex timeMutex_;
             u16 lastTime_ = 0;

@@ -220,7 +220,8 @@ namespace alefbet::pctrl::srv {
      *
      * The loop never exits: when the service is disabled it goes idle so that
      * the monitoring thread stays alive and automatically resumes when the
-     * service is enabled again.
+     * service is enabled again, either from the overlay (start()/stop()) or by
+     * a remote command that only writes the enabled setting.
      */
     void Monitor::loop() {        
         logDebug("[Monitor] Starting monitoring loop\n");        
@@ -231,16 +232,25 @@ namespace alefbet::pctrl::srv {
 
         while(true) {
             if(!running_) {
-                // Do nothing, but keep the thread alive so that the monitoring
-                // can be resumed with start()
-                if(wasEnabled) {
-                    logInfo("[Monitor] Parental Control is now disabled.\n");
-                    wasEnabled = false;
+                // The enabled setting is the source of truth: a remote command
+                // from Home Assistant writes it without calling start(), so the
+                // monitor resumes on its own. Otherwise the console would stay
+                // unmonitored while Home Assistant reports it as enabled.
+                if(helpers::isEnabled()) {
+                    running_ = true;
+                    logInfo("[Monitor] Parental control enabled again, resuming\n");
+                } else {
+                    // Do nothing, but keep the thread alive so that the
+                    // monitoring can be resumed with start()
+                    if(wasEnabled) {
+                        logInfo("[Monitor] Parental Control is now disabled.\n");
+                        wasEnabled = false;
+                    }
+                    resetTimeJumpState(); // A long idle period must not be mistaken for a clock manipulation
+                    svcSleepThread(500'000'000); // Wait for 500ms
+                    nextIterationNs = nowInNanos();
+                    continue;
                 }
-                resetTimeJumpState(); // A long idle period must not be mistaken for a clock manipulation
-                svcSleepThread(500'000'000); // Wait for 500ms
-                nextIterationNs = nowInNanos();
-                continue;
             }
 
             logDebug("[Monitor] Monitoring loop has started\n");

@@ -293,8 +293,18 @@ namespace alefbet::pctrl::bridge {
         dirty_ = true;
     }
 
-    /*! @brief Decodes a message received from the broker and applies it. */
+    /*! @brief Decodes a message received from the broker and applies it.
+     *
+     * Retained commands are ignored: the broker replays them whenever the
+     * subscription is recreated (for example when the console wakes up), and a
+     * command like "add 15 minutes" must not be applied twice.
+     */
     void Bridge::handleMessage(const mqtt::IncomingPacket& packet) {
+        if(packet.retain) {
+            logInfo("[Bridge] Retained command on %s ignored\n", packet.topic.c_str());
+            return;
+        }
+
         BridgeConfig config;
         {
             std::lock_guard<std::mutex> lock(configMutex_);

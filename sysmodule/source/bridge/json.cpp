@@ -128,6 +128,7 @@ namespace {
         std::string_view in_;
         std::size_t pos_ = 0;
         int depth_ = 0;
+        std::size_t nodes_ = 0;
         std::string* error_;
     };
 
@@ -176,6 +177,10 @@ namespace {
     }
 
     bool Parser::parseValue(Value& out) {
+        if(++nodes_ > kMaxNodes) {
+            return fail("document has too many values");
+        }
+
         if (atEnd()) {
             return fail("unexpected end of input");
         }

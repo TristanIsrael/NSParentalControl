@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <functional>
 #include <map>
 #include <switch.h>
 #include "settings.h"
@@ -25,8 +26,9 @@
 namespace alefbet::pctrl::database::settings {
 
     /* Settings management */
-    Settings& loadSettings();
+    Settings loadSettings();
     void saveSettings();
     void saveSetting(Setting setting);
+    void updateSettings(const std::function<bool(Settings&)>& update);
 
 }

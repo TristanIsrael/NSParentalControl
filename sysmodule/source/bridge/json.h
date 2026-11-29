@@ -38,6 +38,15 @@ namespace alefbet::pctrl::bridge::json {
       */
     inline constexpr int kMaxDepth = 32;
 
+    /*! @brief Maximum number of values accepted in a single document (2048).
+      *
+      * The root value, every object member and every array element count as one
+      * value. This bounds the memory that a small document can make the parser
+      * allocate, so a compact array of thousands of numbers cannot exhaust the
+      * sysmodule heap.
+      */
+    inline constexpr std::size_t kMaxNodes = 2048;
+
     /*! @brief Incremental JSON text writer (append only).
       *
       * The writer produces compact JSON (no whitespace) and inserts the commas,
@@ -228,7 +237,8 @@ namespace alefbet::pctrl::bridge::json {
       * Accepts objects, arrays, strings, numbers, `true`, `false` and `null`.
       * Supports `\uXXXX` escapes (including UTF-16 surrogate pairs, encoded as
       * UTF-8), rejects trailing non-whitespace characters, documents larger than
-      * kMaxInputBytes and containers nested deeper than kMaxDepth.
+      * kMaxInputBytes, documents with more than kMaxNodes values, and containers
+      * nested deeper than kMaxDepth.
       *
       * @param input Complete JSON document.
       * @param out Receives the parsed value on success. On failure it is reset to

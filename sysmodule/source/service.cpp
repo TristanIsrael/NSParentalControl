@@ -507,10 +507,15 @@ namespace alefbet::pctrl::srv {
 
     /*! @brief Retrieves the current enabled state of the service.
      *
+     * The setting can also be changed remotely by the Home Assistant bridge,
+     * so it is read again instead of trusting a cached value: the overlay must
+     * always show the state that is actually enforced.
+     *
      * @param request IPC request.
      * @return Ipc::Result::Ok on success.
      */
     Ipc::Result Service::isEnabled(Ipc::Request* request) {
+        enabled_ = helpers::isEnabled();
         logDebug("[Service] getting current service state: %i\n", enabled_);
 
         request->appendReplyValue(enabled_ ? (u8)1 : (u8)0);

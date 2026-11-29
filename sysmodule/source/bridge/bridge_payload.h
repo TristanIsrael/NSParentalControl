@@ -86,6 +86,10 @@ namespace alefbet::pctrl::bridge::payload {
      *
      * The payload is the JSON object published by Home Assistant
      * (`{"token":"...","value":...}`), or the static payload of a button.
+     * Documents that are not a JSON object, or that do not fit in the small
+     * command budget, are rejected before being parsed. Retained messages must
+     * be filtered out by the caller: the broker replays them on every
+     * subscription.
      *
      * @param command Command decoded from the topic, updated in place.
      * @param payload Message payload.

@@ -321,6 +321,30 @@ TEST(decode_payload_rejects_malformed_json) {
     CHECK_EQ(command.error, std::string("invalid payload"));
 }
 
+TEST(decode_payload_rejects_oversized_payloads) {
+    auto config = makeConfig();
+
+    // A compact array would allocate one value per element before the token
+    // check: it must be rejected by the size limit.
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    std::string payload = "[";
+    for (int i = 0; i < 500; ++i) {
+        payload += "0,";
+    }
+    payload += "0]";
+    CHECK_TRUE(!decodePayload(command, payload, config));
+    CHECK_EQ(command.error, std::string("payload too large"));
+
+    // A small document that is not an object is rejected before being expanded
+    command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "[1,2,3]", config));
+    CHECK_EQ(command.error, std::string("invalid payload"));
+
+    // Surrounding whitespace is allowed around a valid command
+    command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(decodePayload(command, " {\"token\":\"secret-token-1234\",\"value\":90}\n", config));
+}
+
 int main() {
     return ::tf::runAll();
 }

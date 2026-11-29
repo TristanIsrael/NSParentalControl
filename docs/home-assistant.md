@@ -100,6 +100,11 @@ when `enabled` is `true` in `bridge.json`.
 The setting is stored in `bridge.json` (`remote_management`), so it survives a
 reboot. Set it back to `Blocked` to make the console read-only again.
 
+When the `switch.pctrl_enabled` entity turns the parental control back on, the
+monitor resumes within a second, exactly as if the switch had been toggled in the
+overlay: disabling the control from the overlay does not require a reboot to
+re-enable it remotely.
+
 ### 4. Check in Home Assistant
 
 **Settings → Devices & services → MQTT** should show a device named
@@ -146,6 +151,17 @@ Topics, with the default `base_topic`:
 The commands are subscribed at QoS 0: a QoS 1 subscription could deliver the same command twice after a reconnection, and "add 15 minutes" is not idempotent. They are applied through the same helpers
 as the overlay, so the usage history, the storage format and the tamper
 protection are untouched.
+
+Command messages must **not** be published with the `retain` flag. The broker
+replays a retained message every time the console subscribes (for example when it
+wakes up), which would apply a command such as "add 15 minutes" again; the bridge
+ignores any command received with the retain flag. The discovery and state
+topics stay retained on purpose.
+
+A command payload is limited to 512 bytes plus the token and must be a JSON
+object. Larger documents, and documents whose root is not an object, are
+rejected before the JSON is parsed, so a malicious message cannot exhaust the
+2 MB heap of the sysmodule.
 
 `{"value":15}` on the bonus topic adds 15 minutes for the **current day**; the
 bonus is stored with its date and is ignored the next day.

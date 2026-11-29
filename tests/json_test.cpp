@@ -547,6 +547,29 @@ TEST(parser_big_valid_document) {
     CHECK_EQ(value.getInt("k1999"), 1999LL);
 }
 
+TEST(parser_node_limit) {
+    Value value;
+
+    // The root array counts as one value, so kMaxNodes - 1 elements fit.
+    const std::size_t elementsAtLimit = kMaxNodes - 1;
+    std::string atLimit = "[";
+    for (std::size_t i = 0; i < elementsAtLimit; ++i) {
+        if (i > 0) {
+            atLimit += ',';
+        }
+        atLimit += '0';
+    }
+    atLimit += ']';
+
+    CHECK_TRUE(parse(atLimit, value));
+    CHECK_TRUE(value.isArray());
+    CHECK_EQ(value.arrayValue.size(), elementsAtLimit);
+
+    // One more element exceeds the budget even though the document is tiny
+    atLimit.insert(1, "0,");
+    CHECK_TRUE(!parse(atLimit, value));
+}
+
 int main() {
     return ::tf::runAll();
 }

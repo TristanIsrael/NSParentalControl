@@ -30,6 +30,13 @@ namespace {
     namespace json = alefbet::pctrl::bridge::json;
 
     constexpr int kMinutesPerDay = 1440;
+
+    /*! @brief Largest accepted command payload, in bytes, besides the token.
+     *
+     * Commands are tiny JSON objects. The bound keeps a malicious payload from
+     * making the parser allocate enough memory to exhaust the sysmodule heap.
+     */
+    constexpr std::size_t kMaxCommandPayloadBytes = 512;
     constexpr const char* kDeviceId = "pctrl_switch";
     constexpr const char* kDeviceName = "Parental Control";
     constexpr const char* kOriginName = "NS Parental Control";
@@ -385,6 +392,23 @@ namespace alefbet::pctrl::bridge::payload {
     bool decodePayload(Command& command, std::string_view payload, const BridgeConfig& config) {
         if(command.kind == CommandKind::None) {
             command.error = "unknown command";
+            return false;
+        }
+
+        // The token is inside the document, so it can only be verified after
+        // the document has been parsed: reject an oversized payload first.
+        if(payload.size() > kMaxCommandPayloadBytes + config.token.size()) {
+            command.error = "payload too large";
+            return false;
+        }
+
+        // A command is always a JSON object. Checking the outer characters first
+        // rejects other documents without expanding them: an array of thousands
+        // of values would otherwise allocate one Value per element.
+        const auto first = payload.find_first_not_of(" \t\r\n");
+        const auto last = payload.find_last_not_of(" \t\r\n");
+        if(first == std::string_view::npos || payload[first] != '{' || payload[last] != '}') {
+            command.error = "invalid payload";
             return false;
         }
 

@@ -20,6 +20,7 @@
 #include <switch.h>
 #include <mutex>
 #include <cstring>
+#include <utility>
 #include <vector>
 #include <bit>
 #include <ranges>
@@ -50,6 +51,10 @@ namespace alefbet::pctrl::database::settings {
         u32 keyLength;
     } __attribute__((packed));
 
+    // The settings map and the SD card handles are shared by the IPC, monitor
+    // and Home Assistant bridge threads. Every public function takes
+    // mutex_settings_; the helpers suffixed with "Locked" assume the caller
+    // already holds it.
     static FsFileSystem sdmc_;
     static FsFile handle_settings_;
     static std::mutex mutex_settings_;
@@ -57,9 +62,11 @@ namespace alefbet::pctrl::database::settings {
     static bool settings_synchronized_ = false;
     static Settings settings_;
 
-    /*! @brief Initializes the SD card filesystem access.
+    static void saveSettingsLocked();
+
+    /*! @brief Initializes the SD card filesystem access. The settings lock must be held.
      * @return true if successful, false otherwise. */
-    bool prepare() {
+    static bool prepareLocked() {
         if(ready_) return true;
 
         ready_ = R_SUCCEEDED(fsOpenSdCardFileSystem(&sdmc_));
@@ -70,18 +77,26 @@ namespace alefbet::pctrl::database::settings {
         return ready_;
     }
 
+    /*! @brief Initializes the SD card filesystem access. */
+    void prepare() {
+        std::lock_guard<std::mutex> lock(mutex_settings_);
+        prepareLocked();
+    }
+
     /*! @brief Closes the SD card filesystem handle. */
     void freeFs() {
+        std::lock_guard<std::mutex> lock(mutex_settings_);
         if(!ready_) return;
 
         fsFsClose(&sdmc_);
+        ready_ = false;
     }
 
-    /*! @brief Creates the data directory on the SD card if it doesn't exist.
+    /*! @brief Creates the data directory on the SD card if it doesn't exist. The settings lock must be held.
      * @return true if successful, false otherwise. */
-    bool createDataDirectory()
+    static bool createDataDirectoryLocked()
     {
-        if(!prepare()) return false;
+        if(!prepareLocked()) return false;
 
         bool result = R_SUCCEEDED(fsFsCreateDirectory(&sdmc_, DATA_DIR));
 
@@ -188,33 +203,42 @@ namespace alefbet::pctrl::database::settings {
         return true;
     }
 
-    /*! @brief Loads the settings from the SD card file and returns the settings map.
-     * @return Reference to the loaded settings map. */
-    Settings& loadSettings() {
+    /*! @brief Loads the settings from the SD card file and returns a copy of the map.
+     *
+     * The copy lets the caller use the settings without holding the lock: the
+     * map is owned by this module and is shared by the IPC, monitor and bridge
+     * threads.
+     *
+     * @return Snapshot of the settings map. */
+    Settings loadSettings() {
+        std::lock_guard<std::mutex> lock(mutex_settings_);
+
         if(settings_synchronized_) return settings_;
 
         logDebug("[Database] Loading settings at %s\n", SETTINGS_FILENAME);
 
-        if(!prepare()) return settings_;
+        if(!prepareLocked()) return settings_;
 
-        bool opened = R_SUCCEEDED(fsFsOpenFile(&sdmc_, SETTINGS_FILENAME, FsOpenMode_Read, &handle_settings_));
+        const bool opened = R_SUCCEEDED(fsFsOpenFile(&sdmc_, SETTINGS_FILENAME, FsOpenMode_Read, &handle_settings_));
+        bool persistDefaults = false;
 
         if(!opened) {
             logError("Could not open settings file. Initializing default settings.\n");
 
             FsDirEntryType type;
             if(R_FAILED(fsFsGetEntryType(&sdmc_, DATA_DIR, &type))) {
-                if(!createDataDirectory()) {
+                if(!createDataDirectoryLocked()) {
                     logError("[Database] The data directory could not be created.\n");
                     return settings_;
                 }
             }
 
-            saveSetting(Setting {
+            settings_[SETTING_ENABLED] = Setting {
                 .key = SETTING_ENABLED,
                 .type = INTEGER,
                 .int_value = 1
-            });
+            };
+            persistDefaults = true;
         } else {
             s64 fileSize = 0;
             if(R_FAILED(fsFileGetSize(&handle_settings_, &fileSize))) {
@@ -228,49 +252,78 @@ namespace alefbet::pctrl::database::settings {
             if(fileSize == 0) {
                 logDebug("[Database] Settings file is empty, initializing default settings\n");
                 fsFileClose(&handle_settings_);
-                saveSetting(Setting {
+                settings_[SETTING_ENABLED] = Setting {
                     .key = SETTING_ENABLED,
                     .type = INTEGER,
                     .int_value = 1
-                });
-                return settings_;
-            }
+                };
+                persistDefaults = true;
+            } else {
+                std::vector<u8> buffer(fileSize);
+                u64 dataRead = 0;
+                if(R_FAILED(fsFileRead(&handle_settings_, 0, buffer.data(), fileSize, FsReadOption_None, &dataRead))) {
+                    logError("[Database] Could not read the settings file\n");
+                    fsFileClose(&handle_settings_);
+                    return settings_;
+                }
 
-            std::vector<u8> buffer(fileSize);
-            u64 dataRead = 0;
-            if(R_FAILED(fsFileRead(&handle_settings_, 0, buffer.data(), fileSize, FsReadOption_None, &dataRead))) {
-                logError("[Database] Could not read the settings file\n");
                 fsFileClose(&handle_settings_);
-                return settings_;
+
+                if(!loadEntriesFromBinary(buffer.data(), fileSize)) {
+                    logError("[Database] Failed to parse settings entries\n");
+                    return settings_;
+                }
+
+                logInfo("[Database] Loaded %llu settings from file\n", settings_.size());
             }
-
-            fsFileClose(&handle_settings_);
-
-            if(!loadEntriesFromBinary(buffer.data(), fileSize)) {
-                logError("[Database] Failed to parse settings entries\n");
-                return settings_;
-            }
-
-            logInfo("[Database] Loaded %llu settings from file\n", settings_.size());
         }
 
         settings_synchronized_ = true;
+
+        if(persistDefaults) {
+            saveSettingsLocked();
+        }
+
         return settings_;
     }
 
     /*! @brief Saves a single setting to the settings map and persists to disk.
      * @param setting The setting to save. */
     void saveSetting(Setting setting) {
-        settings_[setting.key] = setting;
-        saveSettings();
+        std::lock_guard<std::mutex> lock(mutex_settings_);
+        settings_[setting.key] = std::move(setting);
+        saveSettingsLocked();
+    }
+
+    /*! @brief Applies a read-modify-write update atomically.
+     *
+     * The callback runs with the settings lock held, so two writers (the
+     * overlay and the Home Assistant bridge) cannot lose each other's changes
+     * to the same setting. The file is only rewritten when the callback
+     * reports a modification.
+     *
+     * @param update Callback that edits the settings map and returns true when
+     *        the map changed.
+     */
+    void updateSettings(const std::function<bool(Settings&)>& update) {
+        std::lock_guard<std::mutex> lock(mutex_settings_);
+
+        if(update(settings_)) {
+            saveSettingsLocked();
+        }
     }
 
     /*! @brief Persists all settings from the map to the SD card file. */
     void saveSettings() {
-        logDebug("[Database] Saving settings\n");
         std::lock_guard<std::mutex> lock(mutex_settings_);
+        saveSettingsLocked();
+    }
 
-        if(!prepare()) return;
+    /*! @brief Writes the settings map to the SD card file. The settings lock must be held. */
+    static void saveSettingsLocked() {
+        logDebug("[Database] Saving settings\n");
+
+        if(!prepareLocked()) return;
 
         const auto& values = settings_ | std::views::values;
         u64 entryCount = settings_.size();

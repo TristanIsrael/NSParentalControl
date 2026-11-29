@@ -15,6 +15,14 @@ NS Parental Control is an offline parental control system for the Nintendo Switc
 
 The project contains only two shipped components (sysmodule + overlay). Do not add new top-level components without explicit request.
 
+## Home Assistant bridge (optional)
+
+- `sysmodule/source/bridge/` is the MQTT bridge. It is **disabled by default** and configured by `/config/parental_control/bridge.json`, which is deliberately **not** part of `settings.bin` (it must not touch the tamper protection or the binary format).
+- The bridge never writes the database directly: it calls the same `helpers::` functions as the IPC handlers, and the play rules stay enforced only by `Monitor::loop`.
+- Remote writes require the console opt-in (`remote_management`) **and** the command token. The admin PIN must never be published or changed remotely.
+- The pure, host-tested parts (`bridge/json.*`, `bridge/mqtt_packet.*`, `bridge/bridge_payload.*`, `bridge/bridge_types.h`) must stay free of any Switch runtime dependency, like `playtime_rules.*`. The Switch-specific parts (`net.*`, `mqtt_client.*`, `bridge.*`) are excluded from the host tests.
+- The authoritative documentation is `docs/home-assistant.md` — keep it in sync when changing a topic, an entity or the configuration file.
+
 ## Architecture
 
 The two components communicate through an IPC service named `pctrl`:

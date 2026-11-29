@@ -1,0 +1,13 @@
+{
+  "enabled": false,
+  "remote_management": false,
+  "broker_host": "192.168.1.10",
+  "broker_port": 1883,
+  "username": "pctrl",
+  "password": "change-this-password",
+  "client_id": "switch-pctrl",
+  "base_topic": "pctrl",
+  "discovery_prefix": "homeassistant",
+  "token": "change-this-token-0123456789",
+  "state_interval_seconds": 30
+}

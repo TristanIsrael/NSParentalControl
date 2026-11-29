@@ -1,5 +1,29 @@
 # Changelog
 
+## Release 2.5.0
+
+### Sysmodule
+
+- New optional **Home Assistant bridge**: the sysmodule can publish the state
+  (per-user usage, remaining time, limits, playtime window, current user, running
+  game) to a local MQTT broker and apply write commands from Home Assistant
+  (daily limit, bed time, play start, extra time, enabled). Disabled by default;
+  configured in `/config/parental_control/bridge.json`. See
+  `docs/home-assistant.md`
+- The bridge runs in its own thread and uses the same helpers as the overlay, so
+  the usage history, the storage format and the tamper protection are unchanged
+- Remote writes require both the console opt-in (`Admin → Remote settings`) and a
+  token; every change is notified on screen and logged
+- New `bonus_time_users` / `bonus_time_date` settings: extra minutes granted for
+  the current day only
+- New IPC commands `GetBridgeStatus` and `SetRemoteManagement` (the enum is kept
+  identical in both `Command.hpp`)
+
+### Overlay
+
+- New `Remote settings` switch in the Admin menu (only shown when the bridge is
+  configured): allows or blocks the changes coming from Home Assistant
+
 ## Release 2.4.1
 
 ### Sysmodule

@@ -66,6 +66,8 @@ Parental control has the following features:
 - Block some games per user (since 2.4)
 - Choose the log level between Debug and Information (since 1.2)
 - Define individual limits (since 1.3)
+- Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5)
+- Grant extra play time for the day from Home Assistant (since 2.5)
 - Define bed time (since 2.1)
 - Define the playtime window: earliest allowed play time and bed time (since 2.2)
 

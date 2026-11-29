@@ -147,6 +147,8 @@ Defined in `settings.h`:
 | `daily_limit_users` | STRING | Per-user daily limit in minutes (serialized per-user value)          |
 | `bedtime_users`     | STRING | Per-user bed time, end of the playtime window (serialized per-user value) |
 | `game_start_users`  | STRING | Per-user earliest allowed play time, start of the playtime window (serialized per-user value) |
+| `bonus_time_users`  | STRING | Per-user extra minutes granted for `bonus_time_date` (serialized per-user value) |
+| `bonus_time_date`   | STRING | Day (`YYYYMMDD`) the bonus was granted on; a bonus from another day is ignored |
 | `admin_pin`         | STRING | Admin PIN (may be encrypted)                                         |
 | `working_mode`      | INTEGER| 0=Info, 1=Blocking                                                   |
 | `show_remaining_time` | INTEGER | Display flag (0 or 1)                                              |
@@ -163,6 +165,8 @@ The keys ending in `_users` share a common serialization format: a single STRING
 - `value` depends on the key:
   - `daily_limit_users`: daily limit in minutes per day.
   - `bedtime_users` / `game_start_users`: time in minutes since midnight (0-1439).
+  - `bonus_time_users`: extra minutes granted for the day stored in `bonus_time_date`
+    (ignored when the date is not the current day).
 - A value of `0` means the bound is not set (disabled).
 
 See `docs/playtime-window.md` for the rules applied to the playtime window bounds.

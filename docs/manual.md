@@ -87,6 +87,7 @@ Versions
 - `Set PIN` opens a new menu for setting the Admin PIN (see [Admin PIN setup](#admin-pin-setup)).
 - `Set limits` lets you define the play time limits (See [Setup limits](#setup-limits)).
 - `Blocked games` lets you block some games per user (See [Blocked games](#blocked-games)).
+- `Remote settings` lets you allow or block the changes made from Home Assistant (only shown when the MQTT bridge is configured, see [Home Assistant integration](home-assistant.md)).
 
 #### Admin PIN setup
 

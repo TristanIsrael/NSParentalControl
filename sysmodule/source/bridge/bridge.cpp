@@ -97,8 +97,8 @@ namespace alefbet::pctrl::bridge {
      * The usage is read with the same helper as the monitor, so the values shown
      * in Home Assistant are exactly the ones the console enforces.
      */
-    payload::Snapshot Bridge::buildSnapshot() {
-        payload::Snapshot snapshot;
+    Snapshot Bridge::buildSnapshot() {
+        Snapshot snapshot;
         snapshot.enabled = helpers::isEnabled();
         snapshot.remoteManagement = status().remoteManagement;
 #ifdef VERSION
@@ -146,7 +146,7 @@ namespace alefbet::pctrl::bridge {
     }
 
     /*! @brief Publishes the discovery payload when it changed (retained). */
-    void Bridge::publishDiscovery(const payload::Snapshot& snapshot) {
+    void Bridge::publishDiscovery(const Snapshot& snapshot) {
         BridgeConfig config;
         {
             std::lock_guard<std::mutex> lock(configMutex_);
@@ -169,7 +169,7 @@ namespace alefbet::pctrl::bridge {
      * The topics of the users that disappeared from the console are cleared, so
      * Home Assistant does not keep entities for a removed profile.
      */
-    void Bridge::publishStates(const payload::Snapshot& snapshot, bool force) {
+    void Bridge::publishStates(const Snapshot& snapshot, bool force) {
         BridgeConfig config;
         {
             std::lock_guard<std::mutex> lock(configMutex_);

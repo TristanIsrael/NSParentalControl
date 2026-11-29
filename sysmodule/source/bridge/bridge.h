@@ -66,13 +66,13 @@ namespace alefbet::pctrl::bridge {
 
     private:
         /*! @brief Builds the snapshot published to Home Assistant. */
-        payload::Snapshot buildSnapshot();
+        Snapshot buildSnapshot();
 
         /*! @brief Publishes the discovery payload when it changed. */
-        void publishDiscovery(const payload::Snapshot& snapshot);
+        void publishDiscovery(const Snapshot& snapshot);
 
         /*! @brief Publishes the state topics whose value changed. */
-        void publishStates(const payload::Snapshot& snapshot, bool force);
+        void publishStates(const Snapshot& snapshot, bool force);
 
         /*! @brief Handles a message received from the broker. */
         void handleMessage(const mqtt::IncomingPacket& packet);

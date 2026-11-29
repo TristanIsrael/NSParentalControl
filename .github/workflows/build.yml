@@ -1,0 +1,58 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: devkitA64 build and host tests
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Toolchain report
+        run: |
+          echo "DEVKITPRO=${DEVKITPRO}"
+          ${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-g++ --version | head -n 1
+
+      - name: Install host compiler
+        run: |
+          if ! command -v g++ >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends g++
+          fi
+          g++ --version | head -n 1
+
+      - name: Host unit tests
+        run: make -C tests
+
+      - name: Switch cross-compile check
+        run: make -C tests switch
+
+      - name: Build sysmodule
+        run: make -C sysmodule
+
+      - name: Build overlay
+        run: make -C overlay
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp sysmodule/out.nosync/exefs.nsp dist/
+          cp sysmodule/toolbox.json dist/
+          cp overlay/parental_control.ovl dist/
+          ls -la dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nsparentalcontrol
+          path: dist/
+          if-no-files-found: error

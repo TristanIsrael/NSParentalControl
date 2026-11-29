@@ -165,15 +165,20 @@ namespace alefbet::pctrl::bridge::net {
 
             int error = 0;
             socklen_t length = sizeof(error);
-            if(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error != 0) {
+            if(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0) {
+                logError("[Bridge] Could not read the connection result (%i)\n", errno);
+                ::close(fd);
+                return false;
+            }
+            if(error != 0) {
                 logError("[Bridge] Connection to %s:%u failed (%i)\n", host.c_str(), static_cast<unsigned>(port), error);
                 ::close(fd);
                 return false;
             }
         }
 
-        // Back to blocking mode: the reads are protected by poll()
-        ::fcntl(fd, F_SETFL, 0);
+        // The socket stays non-blocking for its whole lifetime: both the read
+        // and the write paths are bounded by a poll() and a deadline.
 
         fd_ = fd;
         logInfo("[Bridge] Connected to %s:%u\n", host.c_str(), static_cast<unsigned>(port));
@@ -190,17 +195,23 @@ namespace alefbet::pctrl::bridge::net {
         const std::uint64_t deadline = nowNs() + 5'000'000'000ULL;
 
         while(sent < size) {
+            if(nowNs() >= deadline) {
+                logError("[Bridge] The socket is not writable\n");
+                return false;
+            }
+
             const ssize_t rc = ::send(fd_, data + sent, size - sent, 0);
             if(rc > 0) {
                 sent += static_cast<std::size_t>(rc);
                 continue;
             }
 
-            if(rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                if(nowNs() > deadline) {
-                    logError("[Bridge] The socket is not writable\n");
-                    return false;
-                }
+            if(rc == 0) {
+                logError("[Bridge] The connection was closed while sending\n");
+                return false;
+            }
+
+            if(errno == EAGAIN || errno == EWOULDBLOCK) {
                 pollFd(fd_, POLLOUT, 100);
                 continue;
             }
@@ -227,8 +238,12 @@ namespace alefbet::pctrl::bridge::net {
         }
 
         const ssize_t rc = ::recv(fd_, buffer, size, 0);
-        if(rc <= 0) {
+        if(rc == 0) {
             return -1;
+        }
+        if(rc < 0) {
+            // The socket is non-blocking: a spurious wake-up is a timeout
+            return (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
         }
 
         return static_cast<int>(rc);

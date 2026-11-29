@@ -1046,7 +1046,10 @@ namespace alefbet::pctrl::srv {
             return Ipc::Result::Error;
         }
 
-        bridge_->setRemoteManagement(enabled != 0);
+        if(!bridge_->setRemoteManagement(enabled != 0)) {
+            logError("[Service] The remote management state could not be saved\n");
+            return Ipc::Result::Error;
+        }
 
         return Ipc::Result::Ok;
     }

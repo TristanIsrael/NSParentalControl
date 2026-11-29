@@ -61,6 +61,13 @@ namespace alefbet::pctrl::bridge {
     void Bridge::loadConfiguration() {
         BridgeConfig loaded;
         if(!BridgeConfigStore::load(loaded)) {
+            // A missing or unreadable file disables the bridge: removing
+            // bridge.json must be enough to stop the network activity.
+            std::lock_guard<std::mutex> lock(configMutex_);
+            if(config_ != BridgeConfig{}) {
+                config_ = BridgeConfig{};
+                logInfo("[Bridge] No valid configuration, bridge disabled\n");
+            }
             return;
         }
 
@@ -218,8 +225,11 @@ namespace alefbet::pctrl::bridge {
 
         for(auto it = published_.begin() ; it != published_.end() ; ) {
             if(current.count(it->first) == 0) {
-                client_.publish(it->first, "", true);
-                it = published_.erase(it);
+                if(client_.publish(it->first, "", true)) {
+                    it = published_.erase(it);
+                } else {
+                    ++it;
+                }
             } else {
                 ++it;
             }
@@ -308,6 +318,16 @@ namespace alefbet::pctrl::bridge {
             return;
         }
 
+        // A command for a profile that does not exist must not insert a phantom
+        // entry in the settings (the UID comes from the network)
+        if(command.kind != payload::CommandKind::Enabled) {
+            const auto user = helpers::getUserFromAccountUid(helpers::accountUidFromString(command.uid));
+            if(!user.isValid()) {
+                logError("[Bridge] Unknown user '%s', command ignored\n", command.uid.c_str());
+                return;
+            }
+        }
+
         applyCommand(command);
     }
 
@@ -363,6 +383,7 @@ namespace alefbet::pctrl::bridge {
             connected_ = true;
             published_.clear();
             publishedDiscovery_.clear();
+            publishedAvailability_.clear();
 
             publishAvailability(client_, config, publishedAvailability_, "online");
 

@@ -30,6 +30,9 @@ namespace {
     /*! @brief Maximum number of bytes read from the socket in one poll. */
     constexpr std::size_t kReceiveBufferSize = 2048;
 
+    /*! @brief Largest accepted incoming packet (the commands are tiny). */
+    constexpr std::size_t kMaxIncomingBytes = 16 * 1024;
+
     /*! @brief Returns the monotonic time in nanoseconds. */
     std::uint64_t nowNs() {
         return armTicksToNs(armGetSystemTick());
@@ -160,6 +163,14 @@ namespace alefbet::pctrl::bridge {
     /*! @brief Decodes and dispatches every complete packet of the receive buffer. */
     bool MqttClient::processBuffer(const PublishHandler& onPublish) {
         while(!rx_.empty()) {
+            // The commands are a few dozen bytes: a larger pending packet is a
+            // protocol error or an attempt to exhaust the heap, so the
+            // connection is dropped instead of buffering it.
+            if(rx_.size() > kMaxIncomingBytes) {
+                logError("[Bridge] Incoming packet too large (%u bytes)\n", static_cast<unsigned>(rx_.size()));
+                return false;
+            }
+
             mqtt::IncomingPacket packet;
             std::size_t consumed = 0;
             std::string error;

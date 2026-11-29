@@ -17,6 +17,7 @@
  */
 
 #include "helpers.h"
+#include <charconv>
 #include <sstream>
 #include <iomanip>
 #include <cinttypes>
@@ -72,8 +73,24 @@ namespace alefbet::pctrl::helpers {
      * @param uid_str String in format "uid[0]:uid[1]".
      * @return Parsed AccountUid, or zeros on failure.
      */
+    /*! @brief Parses an unsigned decimal integer without throwing.
+     *
+     * @param text The text to parse.
+     * @param value Receives the value.
+     * @return true when the whole text is a valid unsigned integer.
+     */
+    bool parseUnsigned(const std::string& text, u64& value) {
+        if(text.empty()) {
+            return false;
+        }
+
+        value = 0;
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        return result.ec == std::errc() && result.ptr == text.data() + text.size();
+    }
+
     AccountUid accountUidFromString(const UserUid& uid_str) {
-        AccountUid uid;
+        AccountUid uid = {0};
 
         std::vector<std::string> parts;
         for (const auto part : std::views::split(uid_str, ":"sv)) {
@@ -85,8 +102,14 @@ namespace alefbet::pctrl::helpers {
             return uid;
         }
 
-        uid.uid[0] = std::stoull(parts[0]);
-        uid.uid[1] = std::stoull(parts[1]);
+        // from_chars instead of stoull: the UID may come from the network (Home
+        // Assistant) and exceptions are disabled in the sysmodule
+        if(!parseUnsigned(parts[0], uid.uid[0]) || !parseUnsigned(parts[1], uid.uid[1])) {
+            logError("[Helpers] Invalid AccountUid %s.\n", uid_str.c_str());
+            uid.uid[0] = 0;
+            uid.uid[1] = 0;
+            return uid;
+        }
 
         return uid;
     }

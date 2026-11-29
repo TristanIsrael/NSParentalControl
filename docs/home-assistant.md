@@ -161,11 +161,13 @@ bonus is stored with its date and is ignored the next day.
 - The token is embedded in the retained discovery payload (it is sent as the
   command template), so any client that can read the broker topics can read it.
   Use a dedicated broker account for the console and keep the broker on the LAN.
+- The discovery payload is written in English on purpose (like the Home Assistant
+  UI of the household, which is not tied to the console language). The console
+  notifications it triggers are translated.
 - No TLS: the credentials and the token travel in clear text on the LAN. The
   Switch heap (2 MB) cannot accommodate a TLS stack.
 
 ## Limitations
-
 - The console does not maintain the network connection while it is asleep, so the
   entities are `unavailable` (last will) or stale until it wakes up. This is
   expected: the interesting data is produced while a game is running.

@@ -74,7 +74,7 @@ namespace alefbet::pctrl::bridge {
          */
         static bool load(BridgeConfig& out);
 
-        /*! @brief Writes the configuration to the SD card, creating the directory if needed.
+        /*! @brief Writes the configuration to the SD card. The directory must exist (it is created by the settings database).
          *
          * @param config Configuration to write.
          * @return true on success.

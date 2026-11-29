@@ -63,7 +63,7 @@ namespace alefbet::pctrl::bridge {
     bool BridgeConfigStore::load(BridgeConfig& out) {
         FILE* file = std::fopen(kBridgeConfigPath, "rb");
         if(file == nullptr) {
-            logInfo("[Bridge] No configuration file at %s, remote bridge disabled\n", kBridgeConfigPath);
+            logDebug("[Bridge] No configuration file at %s, remote bridge disabled\n", kBridgeConfigPath);
             return false;
         }
 

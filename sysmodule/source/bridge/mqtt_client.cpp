@@ -67,7 +67,7 @@ namespace alefbet::pctrl::bridge {
      * that accepts the TCP connection but never answers cannot block the
      * bridge thread: the deadline is enforced by the caller's timeout.
      */
-    bool MqttClient::connectTo(const MqttOptions& options, std::uint32_t timeoutMs) {
+    bool MqttClient::connectTo(const MqttOptions& options, std::uint32_t timeoutMs, bool logDetails) {
         disconnect();
         rx_.clear();
         connAckReceived_ = false;
@@ -77,7 +77,7 @@ namespace alefbet::pctrl::bridge {
             return false;
         }
 
-        if(!tcp_.connectTo(options.host, options.port, timeoutMs)) {
+        if(!tcp_.connectTo(options.host, options.port, timeoutMs, logDetails)) {
             return false;
         }
 
@@ -106,20 +106,26 @@ namespace alefbet::pctrl::bridge {
         }
 
         if(!connAckReceived_) {
-            logError("[Bridge] The broker did not answer the connection request\n");
+            if(logDetails) {
+                logError("[Bridge] The broker did not answer the connection request\n");
+            }
             tcp_.close();
             return false;
         }
 
         if(connAckCode_ != 0) {
-            logError("[Bridge] The broker refused the connection (code %u)\n", static_cast<unsigned>(connAckCode_));
+            if(logDetails) {
+                logError("[Bridge] The broker refused the connection (code %u)\n", static_cast<unsigned>(connAckCode_));
+            }
             tcp_.close();
             return false;
         }
 
         connected_ = true;
         lastReceiveNs_ = nowNs();
-        logInfo("[Bridge] MQTT session established\n");
+        if(logDetails) {
+            logInfo("[Bridge] MQTT session established\n");
+        }
         return true;
     }
 

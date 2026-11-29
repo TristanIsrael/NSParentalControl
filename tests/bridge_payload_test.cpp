@@ -138,14 +138,149 @@ TEST(discovery_payload_exposes_one_set_per_user) {
     CHECK_EQ(limit->getString("default_entity_id"), std::string("number.pctrl_1234_5678_limit"));
 }
 
-TEST(discovery_payload_has_no_leftover_placeholder_when_token_is_empty) {
+TEST(discovery_payload_has_no_writable_entities_when_token_is_empty) {
     auto config = makeConfig();
     config.token.clear();
     const auto payload = buildDiscovery(makeSnapshot(), config);
     json::Value root;
     CHECK_TRUE(json::parse(payload, root));
-    // The payload is still valid JSON, the token is simply empty
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    // The bridge stays read-only: no command topic and no token template
+    CHECK_TRUE(components->get("enabled") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_limit") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bedtime") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_start") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bonus_add") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_used") != nullptr);
     CHECK_TRUE(payload.find("secret-token") == std::string::npos);
+    CHECK_TRUE(payload.find("\"cmd_t\"") == std::string::npos);
+}
+
+TEST(discovery_payload_ignores_an_invalid_token) {
+    auto config = makeConfig();
+    config.token = "short";
+    const auto payload = buildDiscovery(makeSnapshot(), config);
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+    CHECK_TRUE(components->get("enabled") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_limit") == nullptr);
+    CHECK_TRUE(payload.find("short") == std::string::npos);
+}
+
+TEST(discovery_payload_reports_its_components) {
+    std::vector<DiscoveryComponent> components;
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig(), &components);
+    CHECK_TRUE(!payload.empty());
+    CHECK_TRUE(!components.empty());
+
+    const auto has = [&components](const std::string& id, const std::string& platform) {
+        for(const auto& component : components) {
+            if(component.id == id) {
+                return component.platform == platform;
+            }
+        }
+        return false;
+    };
+
+    CHECK_TRUE(has("enabled", "switch"));
+    CHECK_TRUE(has("current_user", "sensor"));
+    CHECK_TRUE(has("remote_management", "binary_sensor"));
+    CHECK_TRUE(has("u_1234_5678_limit", "number"));
+    CHECK_TRUE(has("u_1234_5678_bedtime", "time"));
+    CHECK_TRUE(has("u_1234_5678_bonus_add", "button"));
+}
+
+TEST(discovery_removal_payload_uses_the_platform_only_form) {
+    std::vector<DiscoveryComponent> removed = {
+        {"u_1234_5678_used", "sensor"},
+        {"u_1234_5678_limit", "number"},
+        {"u_1234_5678_bedtime", "time"}
+    };
+    const auto payload = buildDiscoveryRemoval(removed, makeSnapshot());
+    CHECK_TRUE(!payload.empty());
+
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    CHECK_TRUE(root.get("dev") != nullptr);
+    CHECK_TRUE(root.get("o") != nullptr);
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    const json::Value* used = components->get("u_1234_5678_used");
+    CHECK_TRUE(used != nullptr);
+    if(used == nullptr) return;
+    CHECK_EQ(used->getString("p"), std::string("sensor"));
+    CHECK_TRUE(used->get("unique_id") == nullptr);
+    CHECK_TRUE(used->get("stat_t") == nullptr);
+
+    const json::Value* limit = components->get("u_1234_5678_limit");
+    CHECK_TRUE(limit != nullptr);
+    if(limit == nullptr) return;
+    CHECK_EQ(limit->getString("p"), std::string("number"));
+}
+
+TEST(discovery_removal_payload_is_empty_without_components) {
+    CHECK_TRUE(buildDiscoveryRemoval({}, makeSnapshot()).empty());
+}
+
+TEST(discovery_removed_components_are_the_ones_that_disappeared) {
+    const std::vector<DiscoveryComponent> previous = {
+        {"enabled", "switch"},
+        {"u_1111_2222_used", "sensor"},
+        {"u_1111_2222_limit", "number"}
+    };
+    const std::vector<DiscoveryComponent> current = {
+        {"enabled", "switch"},
+        {"u_1111_2222_used", "sensor"}
+    };
+
+    const auto removed = removedComponents(previous, current);
+    CHECK_EQ(removed.size(), std::size_t(1));
+    if(removed.size() != 1) return;
+    CHECK_EQ(removed[0].id, std::string("u_1111_2222_limit"));
+    CHECK_EQ(removed[0].platform, std::string("number"));
+
+    CHECK_TRUE(removedComponents(current, current).empty());
+    CHECK_TRUE(removedComponents({}, current).empty());
+
+    const std::vector<DiscoveryComponent> replaced = {
+        {"enabled", "binary_sensor"}
+    };
+    const std::vector<DiscoveryComponent> replacedWith = {
+        {"enabled", "switch"}
+    };
+    const auto changed = removedComponents(replaced, replacedWith);
+    CHECK_EQ(changed.size(), std::size_t(1));
+    if(changed.size() != 1) return;
+    CHECK_EQ(changed[0].id, std::string("enabled"));
+    CHECK_EQ(changed[0].platform, std::string("binary_sensor"));
+}
+
+TEST(token_validation_enforces_length_and_charset) {
+    CHECK_TRUE(isValidToken("0123456789abcdef"));       // exactly 16 characters
+    CHECK_TRUE(isValidToken("A-Z_a-z.0123456789"));
+    CHECK_TRUE(!isValidToken("0123456789abcde"));       // 15 characters
+    CHECK_TRUE(!isValidToken(""));
+    CHECK_TRUE(!isValidToken("0123456789abcdef\""));
+    CHECK_TRUE(!isValidToken("0123456789abcdef\\"));
+    CHECK_TRUE(!isValidToken("0123456789 abcdef"));
+    CHECK_TRUE(!isValidToken("0123456789abcdef\n"));
+
+    const std::string maximum(128, 'a');                // exactly 128 characters
+    CHECK_TRUE(isValidToken(maximum));
+    CHECK_TRUE(!isValidToken(maximum + "a"));           // 129 characters
+}
+
+TEST(token_validation_rejects_the_public_examples) {
+    CHECK_TRUE(!isValidToken("change-this-token-0123456789"));
+    CHECK_TRUE(!isValidToken("a-long-random-token"));
 }
 
 TEST(discovery_payload_escapes_the_nickname) {
@@ -271,6 +406,40 @@ TEST(decode_payload_limit_range_is_enforced) {
 
     command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
     CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":-5}", config));
+
+    command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"1441\"}", config));
+    CHECK_EQ(command.error, std::string("limit out of range"));
+}
+
+TEST(decode_payload_limit_rejects_non_numeric_strings) {
+    auto config = makeConfig();
+
+    // A string that is not a complete decimal integer must not become 0
+    // (which would block the user).
+    for(const char* value : {"abc", "90abc", "90 ", " 90", "9.0", "+90", "-0", "-5", "0x10", "90min", ""}) {
+        auto command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+        const std::string payload = std::string("{\"token\":\"secret-token-1234\",\"value\":\"") + value + "\"}";
+        CHECK_TRUE(!decodePayload(command, payload, config));
+        CHECK_EQ(command.error, std::string("invalid value"));
+        CHECK_TRUE(!command.authorized);
+    }
+
+    // A JSON number must be integral to be accepted
+    auto command = decodeTopic("pctrl/cmd/1234:5678/limit", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":75.5}", config));
+    CHECK_EQ(command.error, std::string("invalid value"));
+}
+
+TEST(decode_payload_bonus_rejects_non_numeric_strings) {
+    auto config = makeConfig();
+    auto command = decodeTopic("pctrl/cmd/1234:5678/bonus", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"abc\"}", config));
+    CHECK_EQ(command.error, std::string("invalid value"));
+
+    command = decodeTopic("pctrl/cmd/1234:5678/bonus", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"15abc\"}", config));
+    CHECK_EQ(command.error, std::string("invalid value"));
 }
 
 TEST(decode_payload_bonus_defaults_to_fifteen_minutes) {
@@ -301,18 +470,51 @@ TEST(decode_payload_time_rejects_invalid_values) {
     CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"24:00:00\"}", makeConfig()));
     CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":\"9pm\"}", makeConfig()));
     CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":90}", makeConfig()));
+
+    // Strict field/trailing validation: no partial conversion
+    for(const char* value : {"21:30:00x", "21:30 ", " 21:30", "7:05", "21:5", "21:30:0", "21-30", "aa:bb"}) {
+        auto cmd = decodeTopic("pctrl/cmd/1234:5678/bedtime", makeConfig());
+        const std::string payload = std::string("{\"token\":\"secret-token-1234\",\"value\":\"") + value + "\"}";
+        CHECK_TRUE(!decodePayload(cmd, payload, makeConfig()));
+        CHECK_EQ(cmd.error, std::string("invalid time"));
+    }
 }
 
-TEST(decode_payload_enabled_accepts_on_and_numbers) {
+TEST(decode_payload_enabled_accepts_the_documented_forms) {
     auto config = makeConfig();
 
-    auto command = decodeTopic("pctrl/cmd/enabled", config);
-    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":1}", config));
-    CHECK_EQ(command.value, 1);
+    const auto check = [&config](const std::string& value, int expected) {
+        auto command = decodeTopic("pctrl/cmd/enabled", config);
+        const std::string payload = "{\"token\":\"secret-token-1234\",\"value\":" + value + "}";
+        CHECK_TRUE(decodePayload(command, payload, config));
+        CHECK_EQ(command.value, expected);
+        CHECK_TRUE(command.authorized);
+    };
 
-    command = decodeTopic("pctrl/cmd/enabled", config);
-    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":0}", config));
-    CHECK_EQ(command.value, 0);
+    check("1", 1);
+    check("0", 0);
+    check("1.0", 1);
+    check("true", 1);
+    check("false", 0);
+    check("\"1\"", 1);
+    check("\"0\"", 0);
+    check("\"true\"", 1);
+    check("\"false\"", 0);
+    check("\"ON\"", 1);
+    check("\"OFF\"", 0);
+}
+
+TEST(decode_payload_enabled_rejects_unknown_values) {
+    auto config = makeConfig();
+
+    // An invalid value must not silently disable the parental control.
+    for(const char* value : {"2", "-1", "0.5", "\"abc\"", "\"2\"", "\"TRUE\"", "\"on\"", "\"OFF \"", "null", "[]"}) {
+        auto command = decodeTopic("pctrl/cmd/enabled", config);
+        const std::string payload = std::string("{\"token\":\"secret-token-1234\",\"value\":") + value + "}";
+        CHECK_TRUE(!decodePayload(command, payload, config));
+        CHECK_EQ(command.error, std::string("invalid value"));
+        CHECK_TRUE(!command.authorized);
+    }
 }
 
 TEST(decode_payload_rejects_malformed_json) {

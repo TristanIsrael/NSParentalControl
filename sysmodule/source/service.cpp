@@ -90,6 +90,10 @@ namespace alefbet::pctrl::srv {
     void Service::showScreenTimeout(u64 targetPid, const std::function<bool()>& stillBlocked) {        
         logDebug("[Service] Starting 60s countdown with notifications for PID %llu\n", targetPid);
 
+        // A cancellation applies to the countdown it interrupted. Clear it for
+        // the new countdown, otherwise a single cancelled countdown would
+        // disable every later timeout until the sysmodule restarts.
+        timeout_cancelled_ = false;
         timeout_target_pid_ = targetPid;
         constexpr int totalSeconds = 60;
         constexpr int intervalSeconds = 10;
@@ -354,7 +358,7 @@ namespace alefbet::pctrl::srv {
 
         std::string s_pin = std::to_string(pin[0]) +"," +std::to_string(pin[1]) +"," +std::to_string(pin[2]) +"," +std::to_string(pin[3]);
 
-        logDebug("[Service] Setting admin PIN to %s\n", s_pin.c_str());
+        logDebug("[Service] Setting the admin PIN\n");
         auto settings = loadSettings();
         
         Setting settingPin {
@@ -403,7 +407,8 @@ namespace alefbet::pctrl::srv {
             adminPin = std::to_string(DefaultPin[0]) +"," +std::to_string(DefaultPin[1]) +"," +std::to_string(DefaultPin[2]) +"," +std::to_string(DefaultPin[3]);
             logDebug("[Service] No PIN defined. Using default.\n");
         }
-        logDebug("[Service] verify admin PIN. Recv=%s. ref=%s\n", s_pin.c_str(), adminPin.c_str());
+        // Never log the PIN or its reference value, even at DEBUG level.
+        logDebug("[Service] Verifying the admin PIN\n");
         request->appendReplyValue(adminPin == s_pin ? true : false);
 
         return Ipc::Result::Ok;

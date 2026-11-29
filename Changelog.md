@@ -1,5 +1,46 @@
 # Changelog
 
+## Release 2.5.1
+
+### Sysmodule
+
+- Home Assistant bridge hardening:
+  - The command token must now be 16 to 128 characters from `A-Z a-z 0-9 . _ -`.
+    A missing or invalid token keeps the bridge read-only: only the sensors are
+    published and every command is rejected, so the discovery payload never
+    contains an empty or broken command template. The public example values are
+    rejected.
+  - Command values are parsed strictly. A non-numeric limit such as `"abc"` is
+    rejected instead of becoming `0` (which blocked the user), and `enabled`
+    only accepts `0`/`1`, `true`/`false` and `ON`/`OFF` (as number, boolean or
+    string). Times must be exactly `HH:MM` or `HH:MM:SS`.
+  - A user removed from the console is now actually removed from Home Assistant:
+    the bridge publishes the component removal form (platform only) required by
+    MQTT device discovery before omitting the component.
+  - The old availability topic receives a retained `offline` message when the
+    bridge is disabled or its `base_topic` changes. A changed discovery prefix
+    clears the previous retained discovery topic.
+  - Broker connection failures are logged when the state changes and then at
+    most every 5 minutes; the 5 second reconnection retry is unchanged.
+  - The bridge thread stack is reduced from 384 KB to 64 KB. The application
+    control data (~145 KB) is now read from the heap, with a single buffer
+    serialised between the monitor, the IPC service and the bridge.
+- Fixed a cancelled screen timeout countdown disabling every later countdown
+  until the sysmodule restarted (`timeout_cancelled_` is reset when a new
+  countdown starts).
+- Fixed the application name error message passing a `std::string` to `%s`.
+- The admin PIN is no longer written to the sysmodule or overlay log at DEBUG
+  level (the default `A A A A` PIN is unchanged; change it from the overlay).
+- Fixed the documentation: the log file is `sysmodule.log`.
+
+### Tools
+
+- New `scripts/package.py`: builds the release ZIP and the `dist/` tree with
+  portable `/` paths, the fixed `INSTALL.txt` and the disabled
+  `bridge.json.example` template. The live `bridge.json` is never part of the
+  package, so upgrading cannot overwrite an existing Home Assistant
+  configuration. The GitHub Actions workflow uses it.
+
 ## Release 2.5.0
 
 ### Sysmodule

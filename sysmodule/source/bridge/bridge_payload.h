@@ -47,6 +47,12 @@ namespace alefbet::pctrl::bridge::payload {
         std::string error;                    ///< Reason when the message was rejected.
     };
 
+    /*! @brief Identity and platform of one component of the discovery payload. */
+    struct DiscoveryComponent {
+        std::string id;        ///< Component id under the `cmps` mapping.
+        std::string platform;  ///< Home Assistant platform (`p`), e.g. "sensor".
+    };
+
     /*! @brief Builds the discovery topic of the device. */
     std::string discoveryTopic(const BridgeConfig& config);
 
@@ -57,11 +63,50 @@ namespace alefbet::pctrl::bridge::payload {
      * Assistant. Each writable entity embeds the command template, token
      * included, so no YAML is needed on the Home Assistant side.
      *
+     * When the configured token is missing or invalid, the writable entities
+     * are omitted: the bridge remains read-only and no command template with a
+     * broken or empty token is published.
+     *
      * @param snapshot Current console state.
      * @param config Bridge configuration.
+     * @param components Optional; receives the id and platform of every
+     *        component present in the payload, used to clean up the components
+     *        of a user removed from the console.
      * @return The JSON payload, or an empty string on serialization error.
      */
-    std::string buildDiscovery(const Snapshot& snapshot, const BridgeConfig& config);
+    std::string buildDiscovery(const Snapshot& snapshot,
+                               const BridgeConfig& config,
+                               std::vector<DiscoveryComponent>* components = nullptr);
+
+    /*! @brief Builds the removal form of a device discovery payload.
+     *
+     * Home Assistant does not remove a component that simply disappears from
+     * the `cmps` mapping: it must first receive the component with only its
+     * `platform` option. The returned payload contains exactly that form for
+     * every component of @p components, and must be published (retained, on the
+     * device discovery topic) before the regular payload omitting them.
+     *
+     * @param components Components to remove.
+     * @param snapshot Current console state (version of the origin/device).
+     * @return The JSON payload, or an empty string when there is nothing to
+     *         remove or on serialization error.
+     */
+    std::string buildDiscoveryRemoval(const std::vector<DiscoveryComponent>& components,
+                                      const Snapshot& snapshot);
+
+    /*! @brief Returns the components of @p previous that are absent from @p current.
+     *
+     * Both lists come from buildDiscovery(). A component is kept only when its
+     * id and platform are unchanged; a platform change is therefore treated as
+     * a replacement, so Home Assistant removes the old component before the new
+     * one is created.
+     *
+     * @param previous Components of the last published discovery payload.
+     * @param current Components of the new discovery payload.
+     * @return Components to remove with buildDiscoveryRemoval().
+     */
+    std::vector<DiscoveryComponent> removedComponents(const std::vector<DiscoveryComponent>& previous,
+                                                      const std::vector<DiscoveryComponent>& current);
 
     /*! @brief Builds the retained state messages (topic suffix and payload).
      *

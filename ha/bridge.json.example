@@ -8,6 +8,6 @@
   "client_id": "switch-pctrl",
   "base_topic": "pctrl",
   "discovery_prefix": "homeassistant",
-  "token": "change-this-token-0123456789",
+  "token": "CHANGE_ME",
   "state_interval_seconds": 30
 }

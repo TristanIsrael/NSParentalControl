@@ -18,13 +18,56 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace alefbet::pctrl::bridge {
 
     /*! @brief Path of the Home Assistant bridge configuration file on the SD card. */
     constexpr const char* kBridgeConfigPath = "sdmc:/config/parental_control/bridge.json";
+
+    /*! @brief Minimum length of the shared command token. */
+    inline constexpr std::size_t kMinTokenLength = 16;
+
+    /*! @brief Maximum length of the shared command token.
+     *
+     * The token is embedded in the retained discovery payload and in every
+     * command template: a very long token would only waste heap and broker
+     * bandwidth.
+     */
+    inline constexpr std::size_t kMaxTokenLength = 128;
+
+    /*! @brief Tells whether a command token is acceptable.
+     *
+     * The token must be 16 to 128 characters long and use only the characters
+     * `A-Z a-z 0-9 . _ -`. This keeps it safe to embed in the JSON command
+     * templates of the discovery payload (no quote, backslash or control
+     * character). The public example values shipped with the documentation are
+     * rejected, so copying an example file cannot silently enable remote
+     * commands with a known secret.
+     *
+     * @param token Token read from bridge.json or sent by Home Assistant.
+     * @return true when the token can be used to authenticate a command.
+     */
+    inline bool isValidToken(std::string_view token) {
+        if(token.size() < kMinTokenLength || token.size() > kMaxTokenLength) {
+            return false;
+        }
+
+        for(const char c : token) {
+            const bool allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                                 (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+            if(!allowed) {
+                return false;
+            }
+        }
+
+        // Public placeholders from the documentation/example file: they are
+        // valid character-wise but must never protect a real installation.
+        return token != "change-this-token-0123456789" && token != "a-long-random-token";
+    }
 
     /*! @brief Settings of the MQTT bridge, read from bridge.json.
      *
@@ -45,9 +88,18 @@ namespace alefbet::pctrl::bridge {
         std::string token;                    ///< Shared secret required by every write command.
         std::uint32_t stateIntervalSeconds = 30; ///< Period between two state publications.
 
-        /*! @brief Tells whether the configuration allows a connection to be attempted. */
+        /*! @brief Tells whether the configuration allows a connection to be attempted.
+         *
+         * A valid token is not required: without one the bridge still publishes
+         * the read-only state, it only refuses the remote commands.
+         */
         bool isUsable() const {
             return enabled && !brokerHost.empty() && brokerPort != 0 && !baseTopic.empty();
+        }
+
+        /*! @brief Tells whether the token can authenticate remote commands. */
+        bool hasValidToken() const {
+            return isValidToken(token);
         }
 
         /*! @brief Compares two configurations. */

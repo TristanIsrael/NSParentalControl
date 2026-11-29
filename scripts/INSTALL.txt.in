@@ -1,0 +1,57 @@
+NS Parental Control {version} - installation package
+=====================================================
+
+This package contains the sysmodule, the overlay and the optional Home
+Assistant (MQTT) bridge template.
+
+1. BACKUP FIRST
+   Copy the whole /config/parental_control/ directory of the SD card to your PC
+   (settings.bin = PIN and limits, sessions.bin = usage history).
+   The database format is unchanged by this version.
+
+2. COPY THE FILES
+   The ZIP entries are relative to the root of the SD card. Unzip the package
+   at the root of the SD card (do not unzip it inside /atmosphere/contents/):
+
+     atmosphere/contents/4200000000003103/exefs.nsp   (sysmodule)
+     atmosphere/contents/4200000000003103/toolbox.json
+     atmosphere/contents/4200000000003103/flags/boot2.flag
+     switch/.overlays/parental_control.ovl            (overlay)
+
+   Do NOT overwrite /config/parental_control/settings.bin nor sessions.bin.
+   The package ships config/parental_control/bridge.json.example, a template with
+   the bridge disabled. It is not the live bridge.json, so unzipping an upgrade
+   never overwrites an existing Home Assistant configuration. Copy it to
+   /config/parental_control/bridge.json only if you want to use the bridge, then
+   edit the broker address, the credentials and the token.
+
+3. ENABLE THE BRIDGE (optional)
+   Edit /config/parental_control/bridge.json on the SD card:
+     "enabled": true
+     "broker_host": "<IPv4 address of the Home Assistant host>"
+     "username"/"password": a Mosquitto login
+     "token": a long random secret, 16 to 128 characters from A-Z a-z 0-9 . _ -
+
+   The public example token (CHANGE_ME) is rejected: the bridge then publishes
+   the state only and refuses every command. Home Assistant 2026.5 or later is
+   required for the bed time and play start time entities.
+
+   See docs/home-assistant.md for details.
+
+4. REBOOT THE CONSOLE
+   The sysmodule is loaded at boot. A newly created bridge.json is picked up
+   within 15 seconds without a reboot, but the first installation needs one.
+
+5. ALLOW REMOTE CHANGES
+   On the console: Tesla/Ultrahand overlay -> Parental Control -> Admin
+   (PIN) -> "Remote settings" -> Allowed.
+
+ROLLBACK
+   Delete /atmosphere/contents/4200000000003103/ and
+   /switch/.overlays/parental_control.ovl from the SD card, then reboot to get
+   the previous version back (reinstall it from its release archive).
+   Nothing is written to the console NAND.
+
+TROUBLESHOOTING
+   Log file: /config/parental_control/sysmodule.log
+   The bridge writes lines prefixed with [Bridge].

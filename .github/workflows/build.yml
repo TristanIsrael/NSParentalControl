@@ -23,12 +23,20 @@ jobs:
           echo "DEVKITPRO=${DEVKITPRO}"
           ${DEVKITPRO}/devkitA64/bin/aarch64-none-elf-g++ --version | head -n 1
 
-      - name: Install host compiler
+      - name: Install host compiler and Python
         run: |
-          if ! command -v g++ >/dev/null 2>&1; then
-            apt-get update && apt-get install -y --no-install-recommends g++
+          if ! command -v g++ >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+            if command -v apt-get >/dev/null 2>&1; then
+              apt-get update && apt-get install -y --no-install-recommends g++ python3
+            elif command -v pacman >/dev/null 2>&1; then
+              pacman -Sy --noconfirm gcc python
+            else
+              echo "No supported package manager for g++/python3" >&2
+              exit 1
+            fi
           fi
           g++ --version | head -n 1
+          python3 --version
 
       - name: Host unit tests
         run: make -C tests
@@ -42,12 +50,9 @@ jobs:
       - name: Build overlay
         run: make -C overlay
 
-      - name: Collect artifacts
+      - name: Build release package
         run: |
-          mkdir -p dist
-          cp sysmodule/out.nosync/exefs.nsp dist/
-          cp sysmodule/toolbox.json dist/
-          cp overlay/parental_control.ovl dist/
+          python3 scripts/package.py
           ls -la dist
 
       - name: Upload artifacts

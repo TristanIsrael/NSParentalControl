@@ -127,18 +127,25 @@ namespace alefbet::pctrl::bridge::net {
      * An unreachable broker must never block the bridge thread, so the socket is
      * switched to non-blocking mode for the connection attempt and polled.
      */
-    bool TcpClient::connectTo(const std::string& host, std::uint16_t port, std::uint32_t timeoutMs) {
+    bool TcpClient::connectTo(const std::string& host,
+                              std::uint16_t port,
+                              std::uint32_t timeoutMs,
+                              bool logDetails) {
         close();
 
         struct in_addr address = {};
         if(!resolveIpv4(host, address)) {
-            logError("[Bridge] Invalid broker address '%s' (an IPv4 address is required)\n", host.c_str());
+            if(logDetails) {
+                logError("[Bridge] Invalid broker address '%s' (an IPv4 address is required)\n", host.c_str());
+            }
             return false;
         }
 
         const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
         if(fd < 0) {
-            logError("[Bridge] Could not create the socket (%i)\n", errno);
+            if(logDetails) {
+                logError("[Bridge] Could not create the socket (%i)\n", errno);
+            }
             return false;
         }
 
@@ -150,7 +157,9 @@ namespace alefbet::pctrl::bridge::net {
         ::fcntl(fd, F_SETFL, O_NONBLOCK);
         const int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&target), sizeof(target));
         if(rc != 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN) {
-            logError("[Bridge] Could not connect to %s:%u (%i)\n", host.c_str(), static_cast<unsigned>(port), errno);
+            if(logDetails) {
+                logError("[Bridge] Could not connect to %s:%u (%i)\n", host.c_str(), static_cast<unsigned>(port), errno);
+            }
             ::close(fd);
             return false;
         }
@@ -158,7 +167,9 @@ namespace alefbet::pctrl::bridge::net {
         if(rc != 0) {
             const int ready = pollFd(fd, POLLOUT, timeoutMs);
             if(ready <= 0) {
-                logError("[Bridge] Connection to %s:%u timed out\n", host.c_str(), static_cast<unsigned>(port));
+                if(logDetails) {
+                    logError("[Bridge] Connection to %s:%u timed out\n", host.c_str(), static_cast<unsigned>(port));
+                }
                 ::close(fd);
                 return false;
             }
@@ -166,12 +177,16 @@ namespace alefbet::pctrl::bridge::net {
             int error = 0;
             socklen_t length = sizeof(error);
             if(::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0) {
-                logError("[Bridge] Could not read the connection result (%i)\n", errno);
+                if(logDetails) {
+                    logError("[Bridge] Could not read the connection result (%i)\n", errno);
+                }
                 ::close(fd);
                 return false;
             }
             if(error != 0) {
-                logError("[Bridge] Connection to %s:%u failed (%i)\n", host.c_str(), static_cast<unsigned>(port), error);
+                if(logDetails) {
+                    logError("[Bridge] Connection to %s:%u failed (%i)\n", host.c_str(), static_cast<unsigned>(port), error);
+                }
                 ::close(fd);
                 return false;
             }
@@ -181,7 +196,9 @@ namespace alefbet::pctrl::bridge::net {
         // and the write paths are bounded by a poll() and a deadline.
 
         fd_ = fd;
-        logInfo("[Bridge] Connected to %s:%u\n", host.c_str(), static_cast<unsigned>(port));
+        if(logDetails) {
+            logInfo("[Bridge] Connected to %s:%u\n", host.c_str(), static_cast<unsigned>(port));
+        }
         return true;
     }
 

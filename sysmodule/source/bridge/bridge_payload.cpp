@@ -19,14 +19,15 @@
 #include "bridge_payload.h"
 #include "json.h"
 
-#include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <system_error>
 
 namespace {
 
     using alefbet::pctrl::bridge::UserSnapshot;
+    using alefbet::pctrl::bridge::payload::DiscoveryComponent;
     namespace json = alefbet::pctrl::bridge::json;
 
     constexpr int kMinutesPerDay = 1440;
@@ -67,23 +68,140 @@ namespace {
         return buffer;
     }
 
-    /*! @brief Parses "HH:MM" or "HH:MM:SS" into minutes since midnight.
+    /*! @brief Result of the strict parsing of a numeric command value. */
+    enum class IntegerParse {
+        Ok,
+        Invalid,
+        OutOfRange
+    };
+
+    /*! @brief Tells whether a character is an ASCII digit. */
+    bool isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /*! @brief Parses exactly "HH:MM" or "HH:MM:SS" into minutes since midnight.
+     *
+     * The text must have exactly five or eight characters, two-digit fields and
+     * colons at the expected positions. Trailing characters, a sign, a space or
+     * a one-digit field are rejected. The seconds, when present, are validated
+     * but not stored: the console keeps the playtime window in minutes.
      *
      * @return true when the value is a valid time of day.
      */
     bool parseTimeOfDay(const std::string& text, std::uint16_t& minutes) {
-        int hours = 0;
-        int mins = 0;
-        int secs = 0;
-        const int fields = std::sscanf(text.c_str(), "%d:%d:%d", &hours, &mins, &secs);
-        if(fields < 2) {
+        if(text.size() != 5 && text.size() != 8) {
             return false;
         }
-        if(hours < 0 || hours > 23 || mins < 0 || mins > 59 || secs < 0 || secs > 59) {
+
+        const bool withSeconds = text.size() == 8;
+        if(text[2] != ':' || (withSeconds && text[5] != ':')) {
             return false;
         }
+
+        for(std::size_t i = 0 ; i < text.size() ; i++) {
+            if(i == 2 || (withSeconds && i == 5)) {
+                continue;
+            }
+            if(!isDigit(text[i])) {
+                return false;
+            }
+        }
+
+        const int hours = (text[0] - '0') * 10 + (text[1] - '0');
+        const int mins = (text[3] - '0') * 10 + (text[4] - '0');
+        const int secs = withSeconds ? (text[6] - '0') * 10 + (text[7] - '0') : 0;
+        if(hours > 23 || mins > 59 || secs > 59) {
+            return false;
+        }
+
         minutes = static_cast<std::uint16_t>(hours * 60 + mins);
         return true;
+    }
+
+    /*! @brief Parses a command value as an integer in a closed range.
+     *
+     * A JSON number must be finite and integral (75.0 is accepted, 75.5 is
+     * not). A JSON string must be a plain decimal integer with no sign, space,
+     * unit or trailing character. This is deliberately stricter than a partial
+     * `atoll`/`sscanf` conversion: an invalid value can never silently become
+     * zero (which would disable the control or block the user).
+     */
+    IntegerParse parseInteger(const json::Value& value, long long minimum, long long maximum, long long& out) {
+        long long parsed = 0;
+
+        if(value.isNumber()) {
+            const double number = value.numberValue;
+            if(!std::isfinite(number) || std::trunc(number) != number) {
+                return IntegerParse::Invalid;
+            }
+            if(number < static_cast<double>(minimum) || number > static_cast<double>(maximum)) {
+                return IntegerParse::OutOfRange;
+            }
+            parsed = static_cast<long long>(number);
+        } else if(value.isString()) {
+            const std::string& text = value.stringValue;
+            if(text.empty()) {
+                return IntegerParse::Invalid;
+            }
+
+            const char* const end = text.data() + text.size();
+            if(text[0] == '-' || text[0] == '+') {
+                return IntegerParse::Invalid;
+            }
+            const auto result = std::from_chars(text.data(), end, parsed);
+            if(result.ec == std::errc::result_out_of_range) {
+                return IntegerParse::OutOfRange;
+            }
+            if(result.ec != std::errc{} || result.ptr != end) {
+                return IntegerParse::Invalid;
+            }
+            if(parsed < minimum || parsed > maximum) {
+                return IntegerParse::OutOfRange;
+            }
+        } else {
+            return IntegerParse::Invalid;
+        }
+
+        out = parsed;
+        return IntegerParse::Ok;
+    }
+
+    /*! @brief Parses the `enabled` command with its documented forms only.
+     *
+     * Accepted: the JSON booleans, the JSON numbers 0/1 (or their integral
+     * float spelling), and the strings "0", "1", "true", "false", "ON" and
+     * "OFF". The Home Assistant templates send 0/1, but the other forms are
+     * the conventional MQTT payloads and are safe to document.
+     */
+    bool parseEnabledValue(const json::Value& value, bool& enabled) {
+        if(value.type == json::Value::Type::Bool) {
+            enabled = value.boolValue;
+            return true;
+        }
+
+        if(value.isNumber()) {
+            long long number = 0;
+            if(parseInteger(value, 0, 1, number) != IntegerParse::Ok) {
+                return false;
+            }
+            enabled = number != 0;
+            return true;
+        }
+
+        if(value.isString()) {
+            const std::string& text = value.stringValue;
+            if(text == "1" || text == "true" || text == "ON") {
+                enabled = true;
+                return true;
+            }
+            if(text == "0" || text == "false" || text == "OFF") {
+                enabled = false;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /*! @brief Compares two strings without an early exit on the first difference. */
@@ -119,14 +237,25 @@ namespace {
         return base + "/cmd/" + uid + "/" + field;
     }
 
+    /*! @brief Records the id and platform of a component added to the payload. */
+    void addComponent(std::vector<DiscoveryComponent>* components,
+                      const std::string& id,
+                      const char* platform) {
+        if(components != nullptr) {
+            components->push_back({id, platform});
+        }
+    }
+
     /*! @brief Adds a metric sensor of a user to the discovery payload. */
     void addUserSensor(json::Writer& components,
                        const UserSnapshot& user,
                        const char* field,
                        const std::string& name,
                        const char* icon,
-                       const std::string& stateTopicFull) {
+                       const std::string& stateTopicFull,
+                       std::vector<DiscoveryComponent>* discovered) {
         const std::string id = entityId(user, field);
+        addComponent(discovered, id, "sensor");
         components
             .key(id)
             .beginObject()
@@ -158,13 +287,16 @@ namespace alefbet::pctrl::bridge::payload {
 
     /*! @brief Builds the retained discovery payload for the whole device.
      *
-     * Only the entities that exist are published: a user removed from the
-     * console disappears from Home Assistant the next time the payload is
-     * refreshed. The write entities embed the token in their command template,
-     * so the Home Assistant side needs no configuration at all.
+     * Only the entities that exist are published. The write entities embed the
+     * token in their command template, so the Home Assistant side needs no
+     * configuration at all; without a valid token they are omitted and the
+     * bridge stays read-only.
      */
-    std::string buildDiscovery(const Snapshot& snapshot, const BridgeConfig& config) {
+    std::string buildDiscovery(const Snapshot& snapshot,
+                               const BridgeConfig& config,
+                               std::vector<DiscoveryComponent>* components) {
         const std::string& base = config.baseTopic;
+        const bool writable = config.hasValidToken();
 
         json::Writer writer;
         writer.beginObject();
@@ -189,21 +321,26 @@ namespace alefbet::pctrl::bridge::payload {
 
         writer.key("cmps").beginObject();
 
-        // Global entities
-        writer.key("enabled").beginObject()
-                  .key("p").value("switch")
-                  .key("name").value("Parental control")
-                  .key("uniq_id").value("pctrl_enabled")
-                  .key("default_entity_id").value("switch.pctrl_enabled")
-                  .key("cmd_t").value(base + "/cmd/enabled")
-                  .key("pl_on").value(std::string("{\"token\":\"") + config.token + "\",\"value\":1}")
-                  .key("pl_off").value(std::string("{\"token\":\"") + config.token + "\",\"value\":0}")
-                  .key("stat_t").value(base + "/state/enabled")
-                  .key("stat_on").value("ON")
-                  .key("stat_off").value("OFF")
-                  .key("icon").value("mdi:shield-home")
-              .endObject();
+        // Global entities. The enabled switch is writable: it is only exposed
+        // when a valid token can protect its command template.
+        if(writable) {
+            addComponent(components, "enabled", "switch");
+            writer.key("enabled").beginObject()
+                      .key("p").value("switch")
+                      .key("name").value("Parental control")
+                      .key("uniq_id").value("pctrl_enabled")
+                      .key("default_entity_id").value("switch.pctrl_enabled")
+                      .key("cmd_t").value(base + "/cmd/enabled")
+                      .key("pl_on").value(std::string("{\"token\":\"") + config.token + "\",\"value\":1}")
+                      .key("pl_off").value(std::string("{\"token\":\"") + config.token + "\",\"value\":0}")
+                      .key("stat_t").value(base + "/state/enabled")
+                      .key("stat_on").value("ON")
+                      .key("stat_off").value("OFF")
+                      .key("icon").value("mdi:shield-home")
+                  .endObject();
+        }
 
+        addComponent(components, "current_user", "sensor");
         writer.key("current_user").beginObject()
                   .key("p").value("sensor")
                   .key("name").value("Current user")
@@ -213,6 +350,7 @@ namespace alefbet::pctrl::bridge::payload {
                   .key("icon").value("mdi:account")
               .endObject();
 
+        addComponent(components, "running_game", "sensor");
         writer.key("running_game").beginObject()
                   .key("p").value("sensor")
                   .key("name").value("Running game")
@@ -222,6 +360,7 @@ namespace alefbet::pctrl::bridge::payload {
                   .key("icon").value("mdi:gamepad-variant")
               .endObject();
 
+        addComponent(components, "remote_management", "binary_sensor");
         writer.key("remote_management").beginObject()
                   .key("p").value("binary_sensor")
                   .key("name").value("Remote management")
@@ -233,6 +372,7 @@ namespace alefbet::pctrl::bridge::payload {
                   .key("icon").value("mdi:remote")
               .endObject();
 
+        addComponent(components, "version", "sensor");
         writer.key("version").beginObject()
                   .key("p").value("sensor")
                   .key("name").value("Version")
@@ -248,12 +388,17 @@ namespace alefbet::pctrl::bridge::payload {
             const std::string displayName = user.nickname.empty() ? user.uid : user.nickname;
             const std::string userStateTopic = stateTopic(base, user);
 
-            addUserSensor(writer, user, "used", displayName + " used today", "mdi:timer-outline", userStateTopic + "/used");
-            addUserSensor(writer, user, "remaining", displayName + " remaining", "mdi:timer-sand", userStateTopic + "/remaining");
-            addUserSensor(writer, user, "bonus", displayName + " bonus today", "mdi:timer-plus-outline", userStateTopic + "/bonus");
+            addUserSensor(writer, user, "used", displayName + " used today", "mdi:timer-outline", userStateTopic + "/used", components);
+            addUserSensor(writer, user, "remaining", displayName + " remaining", "mdi:timer-sand", userStateTopic + "/remaining", components);
+            addUserSensor(writer, user, "bonus", displayName + " bonus today", "mdi:timer-plus-outline", userStateTopic + "/bonus", components);
+
+            if(!writable) {
+                continue;
+            }
 
             // Daily limit (writable)
             const std::string limitId = entityId(user, "limit");
+            addComponent(components, limitId, "number");
             writer.key(limitId).beginObject()
                       .key("p").value("number")
                       .key("name").value(displayName + " daily limit")
@@ -272,6 +417,7 @@ namespace alefbet::pctrl::bridge::payload {
 
             // Bed time (writable). 00:00 means "not set", as everywhere else.
             const std::string bedtimeId = entityId(user, "bedtime");
+            addComponent(components, bedtimeId, "time");
             writer.key(bedtimeId).beginObject()
                       .key("p").value("time")
                       .key("name").value(displayName + " bed time")
@@ -285,6 +431,7 @@ namespace alefbet::pctrl::bridge::payload {
 
             // Earliest play time (writable)
             const std::string startId = entityId(user, "start");
+            addComponent(components, startId, "time");
             writer.key(startId).beginObject()
                       .key("p").value("time")
                       .key("name").value(displayName + " play from")
@@ -298,6 +445,7 @@ namespace alefbet::pctrl::bridge::payload {
 
             // Extra time button
             const std::string bonusId = entityId(user, "bonus_add");
+            addComponent(components, bonusId, "button");
             writer.key(bonusId).beginObject()
                       .key("p").value("button")
                       .key("name").value(displayName + " add 15 minutes")
@@ -313,6 +461,66 @@ namespace alefbet::pctrl::bridge::payload {
         writer.endObject(); // root
 
         return writer.ok() ? writer.str() : std::string();
+    }
+
+    /*! @brief Builds the removal form of a device discovery payload.
+     *
+     * Home Assistant removes a component only when the device discovery
+     * payload declares it with its `platform` option and no other option at
+     * all. An omitted component is kept as-is, which is why the bridge sends
+     * this payload before the regular one when a console user disappears.
+     */
+    std::string buildDiscoveryRemoval(const std::vector<DiscoveryComponent>& components,
+                                      const Snapshot& snapshot) {
+        if(components.empty()) {
+            return std::string();
+        }
+
+        json::Writer writer;
+        writer.beginObject();
+
+        writer.key("dev").beginObject()
+                  .key("ids").beginArray().value(kDeviceId).endArray()
+                  .key("name").value(kDeviceName)
+                  .key("mf").value(kOriginName)
+                  .key("mdl").value("Sysmodule")
+                  .key("sw").value(snapshot.version)
+              .endObject();
+        writer.key("o").beginObject()
+                  .key("name").value(kOriginName)
+                  .key("sw").value(snapshot.version)
+              .endObject();
+
+        writer.key("cmps").beginObject();
+        for(const auto& component : components) {
+            writer.key(component.id)
+                  .beginObject()
+                      .key("p").value(component.platform)
+                  .endObject();
+        }
+        writer.endObject(); // cmps
+        writer.endObject(); // root
+
+        return writer.ok() ? writer.str() : std::string();
+    }
+
+    /*! @brief Returns the components of the previous payload that disappeared. */
+    std::vector<DiscoveryComponent> removedComponents(const std::vector<DiscoveryComponent>& previous,
+                                                      const std::vector<DiscoveryComponent>& current) {
+        std::vector<DiscoveryComponent> removed;
+        for(const auto& old : previous) {
+            bool present = false;
+            for(const auto& now : current) {
+                if(old.id == now.id && old.platform == now.platform) {
+                    present = true;
+                    break;
+                }
+            }
+            if(!present) {
+                removed.push_back(old);
+            }
+        }
+        return removed;
     }
 
     /*! @brief Builds every retained state message.
@@ -386,8 +594,11 @@ namespace alefbet::pctrl::bridge::payload {
     /*! @brief Verifies the token and extracts the command value.
      *
      * A command is rejected (authorized stays false) when the token is missing
-     * or does not match. The value is accepted either as a JSON number (number
-     * entities) or as a string (time entities).
+     * or does not match. Numeric values are parsed strictly (a full conversion
+     * with no sign, unit, space or trailing character for strings, an integral
+     * number in range for JSON numbers); the `enabled` command only accepts its
+     * documented forms. An invalid value is therefore rejected instead of
+     * silently becoming zero.
      */
     bool decodePayload(Command& command, std::string_view payload, const BridgeConfig& config) {
         if(command.kind == CommandKind::None) {
@@ -420,7 +631,7 @@ namespace alefbet::pctrl::bridge::payload {
         }
 
         const std::string token = root.getString("token", "");
-        if(config.token.empty() || !constantTimeEquals(token, config.token)) {
+        if(!config.hasValidToken() || !constantTimeEquals(token, config.token)) {
             command.error = "invalid token";
             return false;
         }
@@ -440,25 +651,22 @@ namespace alefbet::pctrl::bridge::payload {
 
         switch(command.kind) {
             case CommandKind::Enabled: {
-                if(!value->isNumber() && !value->isString() && value->type != json::Value::Type::Bool) {
+                bool enabled = false;
+                if(!parseEnabledValue(*value, enabled)) {
                     command.error = "invalid value";
                     return false;
                 }
-                const bool enabled = value->type == json::Value::Type::Bool
-                                   ? value->boolValue
-                                   : (value->isNumber() ? value->numberValue != 0.0 : value->stringValue == "1");
                 command.value = enabled ? 1 : 0;
                 break;
             }
             case CommandKind::DailyLimit: {
-                if(!value->isNumber() && !value->isString()) {
+                long long minutes = 0;
+                const IntegerParse parsed = parseInteger(*value, 0, kMinutesPerDay, minutes);
+                if(parsed == IntegerParse::Invalid) {
                     command.error = "invalid value";
                     return false;
                 }
-                const long long minutes = value->isNumber()
-                                        ? static_cast<long long>(std::llround(value->numberValue))
-                                        : std::atoll(value->stringValue.c_str());
-                if(minutes < 0 || minutes > kMinutesPerDay) {
+                if(parsed == IntegerParse::OutOfRange) {
                     command.error = "limit out of range";
                     return false;
                 }
@@ -466,14 +674,13 @@ namespace alefbet::pctrl::bridge::payload {
                 break;
             }
             case CommandKind::Bonus: {
-                if(!value->isNumber() && !value->isString()) {
+                long long minutes = 0;
+                const IntegerParse parsed = parseInteger(*value, 1, 240, minutes);
+                if(parsed == IntegerParse::Invalid) {
                     command.error = "invalid value";
                     return false;
                 }
-                const long long minutes = value->isNumber()
-                                        ? static_cast<long long>(std::llround(value->numberValue))
-                                        : std::atoll(value->stringValue.c_str());
-                if(minutes <= 0 || minutes > 240) {
+                if(parsed == IntegerParse::OutOfRange) {
                     command.error = "bonus out of range";
                     return false;
                 }

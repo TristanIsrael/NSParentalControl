@@ -48,9 +48,12 @@ extern "C" {
     constexpr size_t ThreadMonitorStackRequiredSizeBytes = ams::util::AlignUp(128_KB, 128);
     constexpr size_t ThreadMonitorStackRequiredSizeAligned = ams::util::AlignUp(ThreadMonitorStackRequiredSizeBytes, ams::os::MemoryPageSize);
     
-    // The Home Assistant bridge reads the application control data (~145 KB) to
-    // publish the name of the running game, hence the larger stack.
-    constexpr size_t ThreadBridgeStackRequiredSizeBytes = ams::util::AlignUp(384_KB, 128);
+    // The Home Assistant bridge only keeps small buffers on its stack: the
+    // bridge configuration file (8 KB), the MQTT receive buffer (2 KB) and the
+    // JSON parser. The application control data (~145 KB, NACP + icon) used for
+    // the running game name is allocated on the heap by helpers, so 64 KB is
+    // enough (previously 384 KB were reserved in BSS).
+    constexpr size_t ThreadBridgeStackRequiredSizeBytes = ams::util::AlignUp(64_KB, 128);
     constexpr size_t ThreadBridgeStackRequiredSizeAligned = ams::util::AlignUp(ThreadBridgeStackRequiredSizeBytes, ams::os::MemoryPageSize);
     
     alignas(ams::os::MemoryPageSize) constinit u8 g_thread_service_memory[ThreadServiceStackRequiredSizeAligned];

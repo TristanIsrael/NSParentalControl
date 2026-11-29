@@ -55,8 +55,16 @@ namespace alefbet::pctrl::bridge {
         MqttClient(const MqttClient&) = delete;
         MqttClient& operator=(const MqttClient&) = delete;
 
-        /*! @brief Opens the TCP connection and performs the MQTT handshake. */
-        bool connectTo(const MqttOptions& options, std::uint32_t timeoutMs = 5000);
+        /*! @brief Opens the TCP connection and performs the MQTT handshake.
+         *
+         * @param options Connection parameters.
+         * @param timeoutMs Maximum time to wait for the CONNACK.
+         * @param logDetails false to suppress the detailed connection messages
+         *        (used by the throttled retry loop of the bridge).
+         */
+        bool connectTo(const MqttOptions& options,
+                       std::uint32_t timeoutMs = 5000,
+                       bool logDetails = true);
 
         /*! @brief Sends DISCONNECT and closes the connection. */
         void disconnect();

@@ -66,7 +66,7 @@ Parental control has the following features:
 - Block some games per user (since 2.4)
 - Choose the log level between Debug and Information (since 1.2)
 - Define individual limits (since 1.3)
-- Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5)
+- Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5; Home Assistant 2026.5 or later is required for the bed time and play start `time` entities)
 - Grant extra play time for the day from Home Assistant (since 2.5)
 - Define bed time (since 2.1)
 - Define the playtime window: earliest allowed play time and bed time (since 2.2)
@@ -127,7 +127,9 @@ Libraries linked or code reused:
 
 2. Download the latest release from [GitHub](https://github.com/TristanIsrael/NSParentalControl/releases/latest).
 
-**The sysmodule is provided as a ZIP file which can be directly unzipped in the folder `/atmosphere/contents/`**
+**The release is a ZIP file whose entries are relative to the root of the SD
+card (`atmosphere/...`, `switch/...`, `config/...`). Unzip it at the root of the
+SD card, not inside `/atmosphere/contents/`.**
 
 Here are the files and their destination:
 
@@ -160,6 +162,7 @@ The sysmodule and the overlay share a common database file.
 ### Pre-requisites for build
 
 - A development computer (Linux) with the devkitPro **devkitA64** toolchain and **libnx** (the Switch homebrew SDK) installed — see below.
+- Python 3 for the release packaging script (`scripts/package.py`).
 - The Switch targets cannot be built without the devkitPro toolchain. The host unit tests (`make -C tests`) are the exception: they only need a standard C++20 compiler (e.g. `g++`) and no Switch SDK.
 
 ### Installing the build environment (devkitPro + libnx)
@@ -200,6 +203,19 @@ Go to the directory `NSParentalControl/overlay`.
 Run the command `$ make`. At the end of the compilation process, the directory contains a file name `parental_control.ovl`. 
 
 Copy this file in the directory `/switch/.overlays/` in the SD card of the Switch.
+
+### Build the release package
+
+Once the sysmodule and the overlay are built, create the release archive with:
+
+    python3 scripts/package.py
+
+The script writes `dist/NSParentalControl-<version>-HA.zip` and the matching
+`dist/` tree. The ZIP entries always use `/` as separator (also when the script
+runs on Windows), contain `INSTALL.txt`, the sysmodule, the overlay and the
+disabled `bridge.json.example` template (never the live `bridge.json`, so an
+upgrade cannot overwrite an existing Home Assistant configuration). Use
+`--help` for the optional source/output paths.
 
 ### Auto-start Parental Control
 

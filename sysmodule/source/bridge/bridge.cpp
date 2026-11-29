@@ -35,6 +35,15 @@ namespace {
     /*! @brief Delay before a new connection attempt when the broker is unreachable. */
     constexpr std::uint64_t kReconnectDelayNs = 5'000'000'000ULL;
 
+    /*! @brief Minimum interval between two detailed connection failure messages.
+     *
+     * A broker that stays offline for hours must not make the sysmodule write
+     * to the SD card every 5 seconds: the failure is logged on the state change,
+     * then only every 5 minutes. The reconnection attempts keep their 5 second
+     * period.
+     */
+    constexpr std::uint64_t kConnectionFailureLogPeriodNs = 5 * 60'000'000'000ULL;
+
     /*! @brief Period of the configuration file check while the bridge is idle. */
     constexpr std::uint64_t kIdleConfigCheckNs = 15'000'000'000ULL;
 
@@ -84,6 +93,16 @@ namespace alefbet::pctrl::bridge {
                 loaded.remoteManagement ? "yes" : "no",
                 loaded.brokerHost.c_str(),
                 static_cast<unsigned>(loaded.brokerPort));
+
+        if(loaded.enabled && !loaded.hasValidToken()) {
+            // The token is never printed. Without a valid token the bridge can
+            // still publish the state, but it must stay read-only.
+            if(loaded.token.empty()) {
+                logError("[Bridge] No token configured: only the read-only state is published, remote commands are rejected\n");
+            } else {
+                logError("[Bridge] Invalid token (16-128 characters from A-Z a-z 0-9 . _ - required): only the read-only state is published, remote commands are rejected\n");
+            }
+        }
     }
 
     /*! @brief Returns the configured state and the live connection state. */
@@ -92,7 +111,9 @@ namespace alefbet::pctrl::bridge {
 
         BridgeStatus result;
         result.enabled = config_.enabled;
-        result.remoteManagement = config_.remoteManagement;
+        // Without a valid token no command can be authenticated: report the
+        // remote management as blocked even if the opt-in is set in the file.
+        result.remoteManagement = config_.remoteManagement && config_.hasValidToken();
         result.connected = connected_.load();
         return result;
     }
@@ -104,6 +125,16 @@ namespace alefbet::pctrl::bridge {
      */
     bool Bridge::setRemoteManagement(bool enabled) {
         BridgeConfig config;
+        {
+            std::lock_guard<std::mutex> lock(configMutex_);
+            config = config_;
+        }
+
+        if(enabled && !config.hasValidToken()) {
+            logError("[Bridge] Remote management requires a valid token (16-128 characters from A-Z a-z 0-9 . _ -)\n");
+            return false;
+        }
+
         {
             std::lock_guard<std::mutex> lock(configMutex_);
             config_.remoteManagement = enabled;
@@ -176,7 +207,14 @@ namespace alefbet::pctrl::bridge {
         return snapshot;
     }
 
-    /*! @brief Publishes the discovery payload when it changed (retained). */
+    /*! @brief Publishes the discovery payload when it changed (retained).
+     *
+     * Home Assistant does not remove a component that merely disappears from
+     * the device payload: the component must first be published with only its
+     * platform (`p`) option. The components of a user removed from the console,
+     * or the writable entities hidden when the token is invalid, are therefore
+     * removed explicitly before the regular payload is published.
+     */
     void Bridge::publishDiscovery(const Snapshot& snapshot) {
         BridgeConfig config;
         {
@@ -184,13 +222,50 @@ namespace alefbet::pctrl::bridge {
             config = config_;
         }
 
-        const std::string text = payload::buildDiscovery(snapshot, config);
-        if(text.empty() || text == publishedDiscovery_) {
+        const std::string topic = payload::discoveryTopic(config);
+        std::vector<payload::DiscoveryComponent> components;
+        const std::string text = payload::buildDiscovery(snapshot, config, &components);
+        if(text.empty()) {
             return;
         }
 
-        if(client_.publish(payload::discoveryTopic(config), text, true)) {
+        // A changed discovery prefix leaves a retained payload under the old
+        // topic, which would create a second, stale copy of the device. Clear
+        // it before publishing the new one.
+        if(!publishedDiscoveryTopic_.empty() && publishedDiscoveryTopic_ != topic) {
+            if(!client_.publish(publishedDiscoveryTopic_, "", true)) {
+                return;
+            }
+            logInfo("[Bridge] Previous discovery topic %s cleared\n", publishedDiscoveryTopic_.c_str());
+            publishedDiscovery_.clear();
+            publishedDiscoveryTopic_.clear();
+            publishedComponents_.clear();
+        }
+
+        // Components present in the previous payload but absent from the new
+        // one must be removed with the platform-only form.
+        const auto removed = payload::removedComponents(publishedComponents_, components);
+
+        if(!removed.empty()) {
+            const std::string removal = payload::buildDiscoveryRemoval(removed, snapshot);
+            if(removal.empty() || !client_.publish(topic, removal, true)) {
+                // The regular payload is not published yet: the next discovery
+                // refresh must retry the removal, otherwise Home Assistant
+                // would keep the entities of the removed user.
+                return;
+            }
+            logInfo("[Bridge] Home Assistant discovery removal published for %u component(s)\n",
+                    static_cast<unsigned>(removed.size()));
+        }
+
+        if(text == publishedDiscovery_ && topic == publishedDiscoveryTopic_) {
+            return;
+        }
+
+        if(client_.publish(topic, text, true)) {
             publishedDiscovery_ = text;
+            publishedDiscoveryTopic_ = topic;
+            publishedComponents_ = components;
             logInfo("[Bridge] Home Assistant discovery published\n");
         }
     }
@@ -369,6 +444,9 @@ namespace alefbet::pctrl::bridge {
             }
 
             if(!config.isUsable()) {
+                // The bridge is disabled: the next connection attempt (after a
+                // re-enable) is a new state change and must be logged in full.
+                connectionFailure_ = false;
                 svcSleepThread(kIdleConfigCheckNs);
                 loadConfiguration();
                 continue;
@@ -384,14 +462,38 @@ namespace alefbet::pctrl::bridge {
             options.willPayload = "offline";
             options.keepAliveSeconds = 60;
 
-            if(!client_.connectTo(options)) {
+            const std::uint64_t connectTime = nowNs();
+            const bool logDetails = !connectionFailure_ ||
+                                    connectTime - lastConnectionFailureLogNs_ >= kConnectionFailureLogPeriodNs;
+
+            if(!client_.connectTo(options, 5000, logDetails)) {
+                if(!connectionFailure_) {
+                    // State change: report the failure once with its details.
+                    logError("[Bridge] The broker is unreachable, retrying every 5 seconds\n");
+                    connectionFailure_ = true;
+                    lastConnectionFailureLogNs_ = connectTime;
+                } else if(logDetails) {
+                    // Still offline: repeat the details at most every 5 minutes.
+                    logInfo("[Bridge] The broker is still unreachable\n");
+                    lastConnectionFailureLogNs_ = connectTime;
+                }
+
                 svcSleepThread(kReconnectDelayNs);
                 loadConfiguration();
                 continue;
             }
 
+            if(connectionFailure_) {
+                logInfo("[Bridge] The broker is reachable again\n");
+                connectionFailure_ = false;
+            }
+
             connected_ = true;
             published_.clear();
+            // The retained discovery payload is republished after a
+            // reconnection, but the remembered components are kept: a user
+            // removed while the bridge was offline must still be removed from
+            // Home Assistant with the platform-only form.
             publishedDiscovery_.clear();
             publishedAvailability_.clear();
 
@@ -440,10 +542,13 @@ namespace alefbet::pctrl::bridge {
                     {
                         std::lock_guard<std::mutex> lock(configMutex_);
                         changed = config_ != config;
-                        config = config_;
                     }
 
                     if(changed) {
+                        // Keep the session configuration (`config`) until the
+                        // cleanup below: after a base_topic change, or when the
+                        // bridge is disabled, the old availability topic must
+                        // receive the retained "offline" message.
                         logInfo("[Bridge] Configuration changed, reconnecting\n");
                         break;
                     }

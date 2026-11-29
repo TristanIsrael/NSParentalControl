@@ -61,11 +61,22 @@ namespace alefbet::pctrl::bridge {
      * invalid, so a partially written file cannot enable the bridge by accident.
      */
     bool BridgeConfigStore::load(BridgeConfig& out) {
+        // The file is checked every 15 seconds while the bridge is idle: do not
+        // write the expected "missing file" message to the SD card on every
+        // check. Only the bridge thread calls this function.
+        static bool missingFileLogged = false;
+        static bool missingFieldLogged = false;
+        static std::string lastParseError;
+
         FILE* file = std::fopen(kBridgeConfigPath, "rb");
         if(file == nullptr) {
-            logDebug("[Bridge] No configuration file at %s, remote bridge disabled\n", kBridgeConfigPath);
+            if(!missingFileLogged) {
+                logDebug("[Bridge] No configuration file at %s, remote bridge disabled\n", kBridgeConfigPath);
+                missingFileLogged = true;
+            }
             return false;
         }
+        missingFileLogged = false;
 
         char buffer[kMaxConfigBytes + 1] = {0};
         const std::size_t read = std::fread(buffer, 1, kMaxConfigBytes, file);
@@ -75,9 +86,15 @@ namespace alefbet::pctrl::bridge {
         json::Value root;
         std::string error;
         if(!json::parse(std::string(buffer, read), root, &error) || !root.isObject()) {
-            logError("[Bridge] Invalid configuration file: %s\n", error.c_str());
+            // The file is checked repeatedly: do not write the same parse error
+            // to the SD card on every check.
+            if(error != lastParseError) {
+                logError("[Bridge] Invalid configuration file: %s\n", error.c_str());
+                lastParseError = error;
+            }
             return false;
         }
+        lastParseError.clear();
 
         BridgeConfig config;
         config.enabled = root.getBool("enabled", false);
@@ -93,27 +110,27 @@ namespace alefbet::pctrl::bridge {
         config.stateIntervalSeconds = clampValue(root.getInt("state_interval_seconds", 30), 10, 300);
 
         if(config.brokerHost.empty() || config.baseTopic.empty()) {
-            logError("[Bridge] broker_host and base_topic are required\n");
+            if(!missingFieldLogged) {
+                logError("[Bridge] broker_host and base_topic are required\n");
+                missingFieldLogged = true;
+            }
             return false;
         }
+        missingFieldLogged = false;
 
         if(config.clientId.empty()) {
             config.clientId = "switch-pctrl";
         }
 
-        if(config.enabled && config.token.empty()) {
-            // A token is mandatory to authenticate the commands published by
-            // Home Assistant; without it, only the monitoring could work.
-            logError("[Bridge] No token configured: remote commands will be rejected\n");
-        }
-
+        // The token is deliberately kept as written: Bridge::loadConfiguration
+        // reports an invalid token once, and every consumer checks
+        // BridgeConfig::hasValidToken() before embedding or accepting it.
+        //
+        // This function is called repeatedly (every 5 seconds while a broker is
+        // unreachable, every 15 seconds while the bridge is idle): it must not
+        // write a log line on every successful read. Bridge::loadConfiguration
+        // logs only when the configuration actually changes.
         out = config;
-        logDebug("[Bridge] Configuration loaded (enabled=%s, remote management=%s, broker=%s:%u)\n",
-                config.enabled ? "yes" : "no",
-                config.remoteManagement ? "yes" : "no",
-                config.brokerHost.c_str(),
-                static_cast<unsigned>(config.brokerPort));
-
         return true;
     }
 

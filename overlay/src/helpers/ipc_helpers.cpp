@@ -159,7 +159,7 @@ namespace alefbet::pctrl::ipc {
             
             char _uid[40] = {0};
             std::memcpy(_uid, uid.data(), uid.length());
-            logDebug("Query usage time for uid %i\n", _uid);
+            logDebug("Query usage time for uid %s\n", _uid);
             res = serviceDispatchInOut(&service, (u32)Ipc::Command::GetUserUsageTime, _uid, usageTime);
         }
 
@@ -221,7 +221,6 @@ namespace alefbet::pctrl::ipc {
         }
 
         pin = std::to_string(keys[0]) +"," +std::to_string(keys[1]) +"," +std::to_string(keys[2]) +"," +std::to_string(keys[3]);
-        logDebug("[IPC] Encoded PIN is %s", pin.c_str());
 
         return pin;
     }
@@ -248,7 +247,6 @@ namespace alefbet::pctrl::ipc {
             pin[0], pin[1], pin[2], pin[3]
         };        
 
-        logDebug("PIN = %s\n", encodeAdminPin(pin).c_str());
         Result res = serviceDispatchInOut(&service, (u32)Ipc::Command::VerifyAdminPin, a_pin, verified);
 
         if(R_FAILED(res)) {
@@ -280,7 +278,6 @@ namespace alefbet::pctrl::ipc {
         u64 a_pin[4] = { 
             pin[0], pin[1], pin[2], pin[3]
         }; 
-        logDebug("PIN = %s\n", encodeAdminPin(pin).c_str());
         Result res = serviceDispatchIn(&service, (u32)Ipc::Command::SetAdminPin, a_pin);
 
         if(R_FAILED(res)) {

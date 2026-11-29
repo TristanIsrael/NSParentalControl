@@ -49,8 +49,18 @@ namespace alefbet::pctrl::bridge::net {
         TcpClient(const TcpClient&) = delete;
         TcpClient& operator=(const TcpClient&) = delete;
 
-        /*! @brief Opens a connection to an IPv4 address or a host name. */
-        bool connectTo(const std::string& host, std::uint16_t port, std::uint32_t timeoutMs);
+        /*! @brief Opens a connection to an IPv4 address.
+         *
+         * @param host Dotted IPv4 address.
+         * @param port TCP port.
+         * @param timeoutMs Maximum time to wait for the connection.
+         * @param logDetails false to suppress the per-attempt error and success
+         *        messages (the caller reports a throttled summary instead).
+         */
+        bool connectTo(const std::string& host,
+                       std::uint16_t port,
+                       std::uint32_t timeoutMs,
+                       bool logDetails = true);
 
         /*! @brief Sends the whole buffer. @return true if all the bytes were sent. */
         bool sendAll(const char* data, std::size_t size);

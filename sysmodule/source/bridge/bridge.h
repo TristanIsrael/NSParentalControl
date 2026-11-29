@@ -92,7 +92,15 @@ namespace alefbet::pctrl::bridge {
         MqttClient client_;
         std::map<std::string, std::string> published_;
         std::string publishedDiscovery_;
+        std::string publishedDiscoveryTopic_;
+        std::vector<payload::DiscoveryComponent> publishedComponents_;
         std::string publishedAvailability_;
+
+        // Connection failures are logged on the state change, then at most once
+        // per kConnectionFailureLogPeriodNs, so an offline broker does not write
+        // to the SD card every few seconds.
+        bool connectionFailure_ = false;
+        std::uint64_t lastConnectionFailureLogNs_ = 0;
 
         // Cache of the running application name (the control data is large)
         std::uint64_t cachedTitleId_ = 0;

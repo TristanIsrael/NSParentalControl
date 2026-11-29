@@ -30,6 +30,8 @@
 #include <switch.h>
 #include <algorithm>
 #include <memory>
+#include <mutex>
+#include <new>
 #include "logger.h"
 #include "database/history_db.h"
 #include "database/settings_db.h"
@@ -43,6 +45,17 @@ using std::operator""sv;
 
 namespace alefbet::pctrl::helpers {
     static FsFileSystem sdmc;
+
+    namespace {
+        /*! @brief Serialises the application control data buffer.
+         *
+         * The NACP and its icon are ~145 KB. They are read from the heap (the
+         * bridge thread stack is small), and only one buffer is kept alive at a
+         * time so that concurrent calls from the monitor, the IPC service and
+         * the bridge cannot exhaust the 512 KB heap.
+         */
+        std::mutex g_applicationControlMutex;
+    }
 
     /*! @brief Converts a title ID to a hexadecimal string representation.
      *
@@ -274,8 +287,15 @@ namespace alefbet::pctrl::helpers {
      * @return true if the user is selected before the launch, false if not or unknown.
      */
     bool isUserSelectedBeforeLaunch(u64 titleId) {
-        // The control data includes the icon (~145 KB): allocate it on the heap, not on the thread stack
-        auto control = std::make_unique<NsApplicationControlData>();
+        // The control data includes the icon (~145 KB): allocate it on the heap,
+        // not on the thread stack, and serialise the allocation so that only one
+        // such buffer exists at a time.
+        std::lock_guard<std::mutex> lock(g_applicationControlMutex);
+        auto control = std::unique_ptr<NsApplicationControlData>(new (std::nothrow) NsApplicationControlData());
+        if(!control) {
+            logError("[Helpers] Not enough memory for the application control data\n");
+            return false;
+        }
         u64 actual_size = 0;
 
         ::Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, titleId, control.get(), sizeof(NsApplicationControlData), &actual_size);
@@ -313,17 +333,24 @@ namespace alefbet::pctrl::helpers {
      * @return The application name, or "Unknown" on failure.
      */
     std::string getApplicationName(u64 title_id) {
-        NsApplicationControlData control;
+        // Same ~145 KB buffer as isUserSelectedBeforeLaunch: keep it on the heap
+        // so the bridge thread does not need a 384 KB stack.
+        std::lock_guard<std::mutex> lock(g_applicationControlMutex);
+        auto control = std::unique_ptr<NsApplicationControlData>(new (std::nothrow) NsApplicationControlData());
+        if(!control) {
+            logError("[Helpers] Not enough memory for the application control data\n");
+            return "Unknown";
+        }
         u64 actual_size = 0;
-        
-        ::Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, title_id, std::addressof(control), sizeof(control), &actual_size);
+
+        ::Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, title_id, control.get(), sizeof(NsApplicationControlData), &actual_size);
         if(R_FAILED(rc)) {
-            logError("[Helpers] Could not get application control data for title %s\n", titleIdToString(title_id));
+            logError("[Helpers] Could not get application control data for title %s\n", titleIdToString(title_id).c_str());
             return "Unknown";
         }
 
         NacpLanguageEntry* langEntry = nullptr;
-        rc = nacpGetLanguageEntry(&control.nacp, &langEntry);
+        rc = nacpGetLanguageEntry(&control->nacp, &langEntry);
         if(R_FAILED(rc) || langEntry == nullptr) {
             return "Unknown";
         }

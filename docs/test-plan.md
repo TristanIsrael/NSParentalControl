@@ -171,9 +171,15 @@ token. See `docs/home-assistant.md`.
 | K7 | Set the bed time / play start from Home Assistant | The playtime window is applied (a game launched outside it is stopped) |
 | K8 | Toggle `switch.pctrl_enabled` from Home Assistant | The parental control is enabled/disabled on the console (Admin → `State`) |
 | K9 | Put the console to sleep | Entities become `offline`; when it wakes up the bridge reconnects within ~5 s and the state is published again |
-| K10 | Stop the broker for 2 min, then restart it | The console keeps enforcing the rules; the bridge reconnects and republishes the discovery and the state |
+| K10 | Stop the broker for 10 min, then restart it | The console keeps enforcing the rules; the bridge retries every 5 s, logs the failure on the state change and then at most every 5 min; it reconnects and republishes the discovery and the state |
 | K11 | Send a command with a wrong token | Rejected, log `Command rejected ... invalid token`, no setting changed |
 | K12 | Add a new console user, wait one state interval | A new set of entities appears without restarting Home Assistant |
+| K13 | Set a short/invalid token (or the `CHANGE_ME` example), restart the sysmodule | The log reports the invalid token once; only the sensors are discovered; no limit/time/bonus/switch entity; every command is rejected |
+| K14 | Send `{"value":"abc"}` on a limit topic and on the enabled topic | Both are rejected with `invalid value`; the limit is not reset to 0 and the parental control state is unchanged. `{"value":"ON"}` / `{"value":"OFF"}` on the enabled topic are accepted |
+| K15 | Send `{"value":"21:30:00x"}` on a bedtime topic | Rejected with `invalid time`; the bed time is unchanged |
+| K16 | Remove a console user while the bridge is connected, wait one state interval | The user's entities disappear from Home Assistant (not only their state); log `Home Assistant discovery removal published` |
+| K17 | Change `base_topic` in `bridge.json`, wait for the reconnect | The old availability topic becomes retained `offline`; the new topic becomes `online`; no stale `online` remains |
+| K18 | Home Assistant older than 2026.5 | The `time` entities are absent; the sensors, limit and bonus button still work (see the requirement in `docs/home-assistant.md`) |
 
 ## 4. Acceptance criteria
 

@@ -154,7 +154,7 @@ namespace alefbet::pctrl::bridge {
             nextPacketId_ = 1;
         }
 
-        return sendPacket(mqtt::encodeSubscribe(packetId, {topicFilter}, 1));
+        return sendPacket(mqtt::encodeSubscribe(packetId, {topicFilter}, 0));
     }
 
     /*! @brief Decodes and dispatches every complete packet of the receive buffer. */

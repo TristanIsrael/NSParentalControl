@@ -17,6 +17,7 @@
  */
 
 #include <switch.h>
+#include <switch/runtime/devices/fs_dev.h>
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -109,6 +110,12 @@ extern "C" {
         rc = fsInitialize();
         if (R_FAILED(rc))
             fatalThrow(MAKERESULT(Module_HomebrewLoader, 2));
+
+        // The default __appInit of libnx mounts the SD card on the "sdmc:" device
+        // right after fsInitialize(). This custom initialization replaces it, so
+        // the device is mounted here: the Home Assistant bridge reads its
+        // configuration with stdio (sdmc:/config/parental_control/bridge.json).
+        fsdevMountSdmc();
 
         
         if (hosversionAtLeast(16,0,0)) {

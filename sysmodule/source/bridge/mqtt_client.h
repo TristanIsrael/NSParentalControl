@@ -41,8 +41,9 @@ namespace alefbet::pctrl::bridge {
 
     /*! @brief Minimal MQTT 3.1.1 client used to publish the state and receive commands.
      *
-     * Only one TCP connection is used, the publications are made at QoS 0 and
-     * the subscription at QoS 1. The client never blocks for longer than the
+     * Only one TCP connection is used, the publications and the subscription are
+     * made at QoS 0 (a QoS 1 subscription could apply a non-idempotent command
+     * twice after a reconnection). The client never blocks for longer than the
      * keep alive interval, so a dead broker cannot freeze the sysmodule.
      */
     class MqttClient {
@@ -68,7 +69,12 @@ namespace alefbet::pctrl::bridge {
         /*! @brief Publishes a message at QoS 0. */
         bool publish(const std::string& topic, const std::string& payload, bool retain);
 
-        /*! @brief Subscribes to a single topic filter at QoS 1. */
+        /*! @brief Subscribes to a single topic filter at QoS 0.
+         *
+         * QoS 0 is deliberate: a QoS 1 subscription can deliver the same command
+         * twice after a reconnection (at-least-once), and a command like
+         * "add 15 minutes" is not idempotent.
+         */
         bool subscribe(const std::string& topicFilter);
 
         /*! @brief Reads and dispatches the incoming packets.

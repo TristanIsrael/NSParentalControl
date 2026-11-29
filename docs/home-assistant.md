@@ -143,7 +143,7 @@ Topics, with the default `base_topic`:
 | `pctrl/cmd/<uid>/bonus` | Home Assistant → console | `{"token":"...","value":15}` |
 | `pctrl/cmd/enabled` | Home Assistant → console | `{"token":"...","value":1}` |
 
-The commands are subscribed at QoS 1. They are applied through the same helpers
+The commands are subscribed at QoS 0: a QoS 1 subscription could deliver the same command twice after a reconnection, and "add 15 minutes" is not idempotent. They are applied through the same helpers
 as the overlay, so the usage history, the storage format and the tamper
 protection are untouched.
 
@@ -170,8 +170,8 @@ bonus is stored with its date and is ignored the next day.
   entities are `unavailable` (last will) or stale until it wakes up. This is
   expected: the interesting data is produced while a game is running.
 - Only IPv4 literals are accepted for `broker_host`.
-- One broker connection per console, QoS 0 for the publications, QoS 1 for the
-  subscription.
+- One broker connection per console, QoS 0 for the publications and for the
+  subscription. A command is not queued while the console is offline or asleep.
 
 ## Dashboard
 

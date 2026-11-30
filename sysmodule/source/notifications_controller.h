@@ -31,4 +31,10 @@ public:
     /*! @brief Sends an attention notification telling that the settings were changed remotely.
      * @param message The (already translated) message to display. */
     static void notifyRemoteSettingsChanged(const std::string& message);
+
+    /*! @brief Sends an attention notification telling that extra time was requested. */
+    static void notifyExtraTimeRequested();
+
+    /*! @brief Sends an attention notification telling that the extra time request was dismissed. */
+    static void notifyExtraTimeDismissed();
 };

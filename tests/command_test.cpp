@@ -29,6 +29,7 @@
 
 #include "test_framework.h"
 #include "../sysmodule/source/ipc/Command.hpp"
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -70,11 +71,13 @@ static const std::vector<Command> kAllCommands = {
     Command::GetGameStartTime,
     Command::GetAdjustedCurrentTime,
     Command::GetBridgeStatus,
-    Command::SetRemoteManagement
+    Command::SetRemoteManagement,
+    Command::RequestExtraTime,
+    Command::GetExtraTimeRequestStatus
 };
 
 TEST(command_count) {
-    CHECK_EQ(kAllCommands.size(), 36u);
+    CHECK_EQ(kAllCommands.size(), 38u);
 }
 
 TEST(command_first_and_last_ordinals) {
@@ -82,6 +85,17 @@ TEST(command_first_and_last_ordinals) {
     CHECK_EQ(static_cast<int>(Command::GetAdjustedCurrentTime), 33);
     CHECK_EQ(static_cast<int>(Command::GetBridgeStatus), 34);
     CHECK_EQ(static_cast<int>(Command::SetRemoteManagement), 35);
+    CHECK_EQ(static_cast<int>(Command::RequestExtraTime), 36);
+    CHECK_EQ(static_cast<int>(Command::GetExtraTimeRequestStatus), 37);
+}
+
+TEST(extra_time_request_status_layout) {
+    // The reply is copied as raw bytes: both Command.hpp files must declare
+    // the same 4-byte packed structure.
+    CHECK_EQ(sizeof(Ipc::ExtraTimeRequestStatus), std::size_t(4));
+    CHECK_EQ(offsetof(Ipc::ExtraTimeRequestStatus, result), std::size_t(0));
+    CHECK_EQ(offsetof(Ipc::ExtraTimeRequestStatus, pending), std::size_t(1));
+    CHECK_EQ(offsetof(Ipc::ExtraTimeRequestStatus, pendingMinutes), std::size_t(2));
 }
 
 TEST(command_to_string_covers_all_enumerators) {
@@ -98,6 +112,8 @@ TEST(command_to_string_exact_names) {
     CHECK_EQ(commandToString(Command::GetAdjustedCurrentTime), std::string("GetAdjustedCurrentTime"));
     CHECK_EQ(commandToString(Command::GetBridgeStatus), std::string("GetBridgeStatus"));
     CHECK_EQ(commandToString(Command::SetRemoteManagement), std::string("SetRemoteManagement"));
+    CHECK_EQ(commandToString(Command::RequestExtraTime), std::string("RequestExtraTime"));
+    CHECK_EQ(commandToString(Command::GetExtraTimeRequestStatus), std::string("GetExtraTimeRequestStatus"));
 }
 
 int main() {

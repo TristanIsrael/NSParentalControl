@@ -21,6 +21,7 @@
 #include "../i18n/i18n.h"
 #include "../logger.h"
 #include "../notifications_controller.h"
+#include "../extra_time_request.h"
 
 #include <switch.h>
 
@@ -105,6 +106,28 @@ namespace alefbet::pctrl::bridge {
         }
     }
 
+    /*! @brief Requests a state refresh on the next loop iteration.
+     *
+     * Called by the IPC service when the extra time request changes, so Home
+     * Assistant sees the request immediately instead of waiting for the state
+     * publication interval.
+     */
+    void Bridge::requestStateRefresh() {
+        dirty_ = true;
+    }
+
+    /*! @brief Refreshes the state and forces the request sensor to toggle.
+     *
+     * The bridge publishes an OFF payload before the regular state, so a new
+     * request always produces an off-to-on transition that the Home Assistant
+     * automation can trigger on, even when the previous request expired but had
+     * not been published as OFF yet.
+     */
+    void Bridge::requestExtraTimeStateReset() {
+        resetExtraTimeState_ = true;
+        dirty_ = true;
+    }
+
     /*! @brief Returns the configured state and the live connection state. */
     BridgeStatus Bridge::status() const {
         std::lock_guard<std::mutex> lock(configMutex_);
@@ -182,6 +205,37 @@ namespace alefbet::pctrl::bridge {
             entry.bedtime = helpers::getBedtime(entry.uid);
             entry.gameStart = helpers::getGameStartTime(entry.uid);
             snapshot.users.push_back(entry);
+        }
+
+        // Pending extra time request. The store and the service share the same
+        // steady clock; when it is unavailable the request cannot be aged, so
+        // it is not published at all.
+        const s64 steadySeconds = helpers::getSteadyClockSeconds();
+        if(steadySeconds >= 0) {
+            const auto now = static_cast<std::uint64_t>(steadySeconds);
+            const auto pending = extra_time::pending(now);
+            if(pending.has_value()) {
+                snapshot.extraTimeRequest.pending = true;
+                snapshot.extraTimeRequest.uid = pending->uid;
+                // Default to the UID when the profile disappeared meanwhile.
+                snapshot.extraTimeRequest.nickname = pending->uid;
+                snapshot.extraTimeRequest.pendingMinutes = extra_time::pendingMinutes(now);
+                snapshot.extraTimeRequest.remainingMinutes = 0;
+
+                for(const auto& user : snapshot.users) {
+                    if(user.uid != pending->uid) {
+                        continue;
+                    }
+                    snapshot.extraTimeRequest.nickname = user.nickname.empty() ? user.uid : user.nickname;
+                    const int remaining = static_cast<int>(user.dailyLimit) +
+                                          static_cast<int>(user.bonusMinutes) -
+                                          static_cast<int>(user.usedMinutes);
+                    snapshot.extraTimeRequest.remainingMinutes = remaining > 0 ? static_cast<std::uint16_t>(remaining) : 0;
+                    break;
+                }
+            }
+        } else {
+            logDebug("[Bridge] Extra time request not published: the monotonic clock is unavailable\n");
         }
 
         const u64 pid = helpers::getRunningApplicationPid();
@@ -351,12 +405,27 @@ namespace alefbet::pctrl::bridge {
             }
             case payload::CommandKind::Bonus: {
                 helpers::addBonusTimeForUser(command.uid, static_cast<u16>(command.value));
+                // Granting the bonus fulfils the request of that child only.
+                extra_time::clear(command.uid);
                 logInfo("[Bridge] %i bonus minutes granted remotely to %s\n", command.value, nickname.c_str());
-                NotificationsController::notifyRemoteSettingsChanged(trf("%s settings updated remotely", nickname));
+                NotificationsController::notifyRemoteSettingsChanged(
+                    trf("Extra play time granted: %s", formatDuration(command.value)));
+                break;
+            }
+            case payload::CommandKind::DismissExtraTime: {
+                extra_time::clearAll();
+                logInfo("[Bridge] Extra time request dismissed remotely\n");
+                NotificationsController::notifyExtraTimeDismissed();
                 break;
             }
             case payload::CommandKind::Enabled: {
                 helpers::setEnabled(command.value != 0);
+                if(command.value == 0) {
+                    // A disabled control cannot grant anything: drop the request
+                    // so Home Assistant does not show an action that cannot be
+                    // applied.
+                    extra_time::clearAll();
+                }
                 logInfo("[Bridge] Parental control changed remotely: %s\n", command.value != 0 ? "enabled" : "disabled");
                 NotificationsController::notifyRemoteSettingsChanged(tr("Parental control settings updated remotely"));
                 break;
@@ -404,8 +473,10 @@ namespace alefbet::pctrl::bridge {
         }
 
         // A command for a profile that does not exist must not insert a phantom
-        // entry in the settings (the UID comes from the network)
-        if(command.kind != payload::CommandKind::Enabled) {
+        // entry in the settings (the UID comes from the network). The global
+        // commands (enabled, dismiss) carry no UID.
+        if(command.kind != payload::CommandKind::Enabled &&
+           command.kind != payload::CommandKind::DismissExtraTime) {
             const auto user = helpers::getUserFromAccountUid(helpers::accountUidFromString(command.uid));
             if(!user.isValid()) {
                 logError("[Bridge] Unknown user '%s', command ignored\n", command.uid.c_str());
@@ -526,6 +597,19 @@ namespace alefbet::pctrl::bridge {
 
                 const std::uint64_t now = nowNs();
                 const std::uint64_t statePeriod = static_cast<std::uint64_t>(config.stateIntervalSeconds) * 1'000'000'000ULL;
+
+                // A new request may replace an expired one before the periodic
+                // state publish turned the sensor OFF. Force the transition so
+                // the Home Assistant notification automation fires again.
+                if(resetExtraTimeState_.exchange(false)) {
+                    const std::string requestTopic = config.baseTopic + "/state/extra_time_request";
+                    if(client_.publish(requestTopic, "OFF", true)) {
+                        published_[requestTopic] = "OFF";
+                        dirty_ = true;
+                    } else {
+                        resetExtraTimeState_ = true;
+                    }
+                }
 
                 if(dirty_.exchange(false) || now - lastState >= statePeriod) {
                     const auto current = buildSnapshot();

@@ -6,7 +6,7 @@ DEVKITPRO ?= /opt/devkitpro
 CXXFLAGS ?= -std=c++20 -Wall -Wextra -I../sysmodule/source -I$(DEVKITPRO)/libnx/include
 
 BUILDDIR = build
-TESTS = playtime_rules_test command_test i18n_test json_test mqtt_packet_test bridge_payload_test
+TESTS = playtime_rules_test command_test i18n_test json_test mqtt_packet_test bridge_payload_test extra_time_request_test
 
 # devkitA64 cross-compiler (used only by the `switch` target).
 A64CXX ?= $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-g++
@@ -37,7 +37,8 @@ $(BUILDDIR)/switch:
 
 $(BUILDDIR)/%: %.cpp ../sysmodule/source/playtime_rules.cpp ../sysmodule/source/i18n/i18n.cpp \
 	../sysmodule/source/i18n/i18n_fr.cpp ../sysmodule/source/i18n/i18n_zh_hans.cpp \
-	../sysmodule/source/bridge/json.cpp ../sysmodule/source/bridge/mqtt_packet.cpp ../sysmodule/source/bridge/bridge_payload.cpp | $(BUILDDIR)
+	../sysmodule/source/bridge/json.cpp ../sysmodule/source/bridge/mqtt_packet.cpp ../sysmodule/source/bridge/bridge_payload.cpp \
+	../sysmodule/source/extra_time_request.cpp | $(BUILDDIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(BUILDDIR):

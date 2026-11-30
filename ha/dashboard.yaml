@@ -27,6 +27,39 @@ views:
           - entity: sensor.pctrl_version
             name: Version
 
+      # Extra time request: one global request at a time, 30-minute lifetime.
+      - type: entities
+        title: Extra time request
+        entities:
+          - entity: binary_sensor.pctrl_extra_time_request
+            name: Requested
+            secondary_info: last-changed
+
+      - type: conditional
+        conditions:
+          - entity: binary_sensor.pctrl_extra_time_request
+            state: "on"
+        card:
+          type: entities
+          title: Pending request
+          entities:
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: nickname
+              name: User
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: pending_minutes
+              name: Requested
+              suffix: min ago
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: remaining_minutes
+              name: Remaining today
+              suffix: min
+            - entity: button.pctrl_extra_time_dismiss
+              name: Dismiss request
+
       - type: vertical-stack
         title: Luis
         cards:
@@ -51,13 +84,31 @@ views:
                 name: Play from
               - entity: time.pctrl_1234_5678_bedtime
                 name: Bed time
-          - type: button
-            name: Add 15 minutes
-            icon: mdi:timer-plus
-            tap_action:
-              action: perform-action
-              perform_action: button.press
-              target:
-                entity_id: button.pctrl_1234_5678_bonus_add
+          - type: horizontal-stack
+            cards:
+              - type: button
+                name: +15 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add
+              - type: button
+                name: +30 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add_30
+              - type: button
+                name: +60 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add_60
 
       # Copy the block above for each additional user.

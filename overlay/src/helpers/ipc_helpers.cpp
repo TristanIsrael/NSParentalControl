@@ -454,6 +454,55 @@ namespace alefbet::pctrl::ipc {
         return true;
     }
 
+    /*! @brief Requests extra play time for the current user via IPC.
+     * @return The request status; result 0xFF when the IPC call failed. */
+    Ipc::ExtraTimeRequestStatus requestExtraTime() {
+        logInfo("[IPC] Requesting extra time\n");
+
+        Ipc::ExtraTimeRequestStatus status{0xFF, 0, 0};
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return status;
+        }
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::RequestExtraTime, status);
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while requesting extra time.\n");
+            status = Ipc::ExtraTimeRequestStatus{0xFF, 0, 0};
+            return status;
+        }
+
+        logDebug("[IPC] Extra time request result=%i, pending=%i, pending minutes=%i\n",
+                 status.result, status.pending, status.pendingMinutes);
+
+        return status;
+    }
+
+    /*! @brief Gets the pending extra time request state via IPC.
+     * @return The request status; result 0xFF when the IPC call failed. */
+    Ipc::ExtraTimeRequestStatus getExtraTimeRequestStatus() {
+        logDebug("[IPC] Getting extra time request status\n");
+
+        Ipc::ExtraTimeRequestStatus status{0xFF, 0, 0};
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return status;
+        }
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::GetExtraTimeRequestStatus, status);
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while getting the extra time request status.\n");
+            status = Ipc::ExtraTimeRequestStatus{0xFF, 0, 0};
+            return status;
+        }
+
+        return status;
+    }
+
     /*! @brief Gets the current enabled state of the service via IPC.
      * @return true if the service is enabled, false otherwise. */
     bool isEnabled() {

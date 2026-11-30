@@ -108,6 +108,8 @@ TEST(discovery_payload_exposes_global_entities) {
     CHECK_TRUE(components->get("current_user") != nullptr);
     CHECK_TRUE(components->get("running_game") != nullptr);
     CHECK_TRUE(components->get("remote_management") != nullptr);
+    CHECK_TRUE(components->get("extra_time_request") != nullptr);
+    CHECK_TRUE(components->get("extra_time_dismiss") != nullptr);
 
     const json::Value* enabled = components->get("enabled");
     CHECK_EQ(enabled->getString("p"), std::string("switch"));
@@ -154,6 +156,10 @@ TEST(discovery_payload_has_no_writable_entities_when_token_is_empty) {
     CHECK_TRUE(components->get("u_1234_5678_bedtime") == nullptr);
     CHECK_TRUE(components->get("u_1234_5678_start") == nullptr);
     CHECK_TRUE(components->get("u_1234_5678_bonus_add") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bonus_add_30") == nullptr);
+    CHECK_TRUE(components->get("u_1234_5678_bonus_add_60") == nullptr);
+    CHECK_TRUE(components->get("extra_time_dismiss") == nullptr);
+    CHECK_TRUE(components->get("extra_time_request") != nullptr);
     CHECK_TRUE(components->get("u_1234_5678_used") != nullptr);
     CHECK_TRUE(payload.find("secret-token") == std::string::npos);
     CHECK_TRUE(payload.find("\"cmd_t\"") == std::string::npos);
@@ -191,9 +197,13 @@ TEST(discovery_payload_reports_its_components) {
     CHECK_TRUE(has("enabled", "switch"));
     CHECK_TRUE(has("current_user", "sensor"));
     CHECK_TRUE(has("remote_management", "binary_sensor"));
+    CHECK_TRUE(has("extra_time_request", "binary_sensor"));
+    CHECK_TRUE(has("extra_time_dismiss", "button"));
     CHECK_TRUE(has("u_1234_5678_limit", "number"));
     CHECK_TRUE(has("u_1234_5678_bedtime", "time"));
     CHECK_TRUE(has("u_1234_5678_bonus_add", "button"));
+    CHECK_TRUE(has("u_1234_5678_bonus_add_30", "button"));
+    CHECK_TRUE(has("u_1234_5678_bonus_add_60", "button"));
 }
 
 TEST(discovery_removal_payload_uses_the_platform_only_form) {
@@ -298,6 +308,68 @@ TEST(discovery_payload_escapes_the_nickname) {
     CHECK_EQ(used->getString("name"), std::string("Lu\"is\\ used today"));
 }
 
+TEST(discovery_payload_exposes_the_extra_time_request) {
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig());
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    const json::Value* request = components->get("extra_time_request");
+    CHECK_TRUE(request != nullptr);
+    if(request == nullptr) return;
+
+    CHECK_EQ(request->getString("p"), std::string("binary_sensor"));
+    CHECK_EQ(request->getString("name"), std::string("Extra time requested"));
+    CHECK_EQ(request->getString("uniq_id"), std::string("pctrl_extra_time_request"));
+    CHECK_EQ(request->getString("default_entity_id"), std::string("binary_sensor.pctrl_extra_time_request"));
+    CHECK_EQ(request->getString("stat_t"), std::string("pctrl/state/extra_time_request"));
+    CHECK_EQ(request->getString("json_attr_t"), std::string("pctrl/state/extra_time_request/attributes"));
+    CHECK_EQ(request->getString("pl_on"), std::string("ON"));
+    CHECK_EQ(request->getString("pl_off"), std::string("OFF"));
+    CHECK_EQ(request->getString("icon"), std::string("mdi:timer-alert"));
+
+    // The dismiss button is writable and only carries the token
+    const json::Value* dismiss = components->get("extra_time_dismiss");
+    CHECK_TRUE(dismiss != nullptr);
+    if(dismiss == nullptr) return;
+    CHECK_EQ(dismiss->getString("p"), std::string("button"));
+    CHECK_EQ(dismiss->getString("name"), std::string("Dismiss extra time request"));
+    CHECK_EQ(dismiss->getString("uniq_id"), std::string("pctrl_extra_time_dismiss"));
+    CHECK_EQ(dismiss->getString("default_entity_id"), std::string("button.pctrl_extra_time_dismiss"));
+    CHECK_EQ(dismiss->getString("cmd_t"), std::string("pctrl/cmd/extra_time/dismiss"));
+    CHECK_EQ(dismiss->getString("pl_prs"), std::string("{\"token\":\"secret-token-1234\"}"));
+    CHECK_EQ(dismiss->getString("icon"), std::string("mdi:timer-off-outline"));
+}
+
+TEST(discovery_payload_exposes_the_bonus_buttons) {
+    const auto payload = buildDiscovery(makeSnapshot(), makeConfig());
+    json::Value root;
+    CHECK_TRUE(json::parse(payload, root));
+    const json::Value* components = root.get("cmps");
+    CHECK_TRUE(components != nullptr);
+    if(components == nullptr) return;
+
+    const json::Value* add15 = components->get("u_1234_5678_bonus_add");
+    const json::Value* add30 = components->get("u_1234_5678_bonus_add_30");
+    const json::Value* add60 = components->get("u_1234_5678_bonus_add_60");
+    CHECK_TRUE(add15 != nullptr);
+    CHECK_TRUE(add30 != nullptr);
+    CHECK_TRUE(add60 != nullptr);
+    if(add15 == nullptr || add30 == nullptr || add60 == nullptr) return;
+
+    CHECK_EQ(add15->getString("name"), std::string("Luis add 15 minutes"));
+    CHECK_EQ(add30->getString("name"), std::string("Luis add 30 minutes"));
+    CHECK_EQ(add60->getString("name"), std::string("Luis add 60 minutes"));
+    CHECK_EQ(add15->getString("pl_prs"), std::string("{\"token\":\"secret-token-1234\",\"value\":15}"));
+    CHECK_EQ(add30->getString("pl_prs"), std::string("{\"token\":\"secret-token-1234\",\"value\":30}"));
+    CHECK_EQ(add60->getString("pl_prs"), std::string("{\"token\":\"secret-token-1234\",\"value\":60}"));
+    CHECK_EQ(add30->getString("cmd_t"), std::string("pctrl/cmd/1234:5678/bonus"));
+    CHECK_EQ(add30->getString("default_entity_id"), std::string("button.pctrl_1234_5678_bonus_add_30"));
+    CHECK_EQ(add60->getString("default_entity_id"), std::string("button.pctrl_1234_5678_bonus_add_60"));
+}
+
 TEST(state_topics_and_values) {
     const auto messages = buildStates(makeSnapshot(), makeConfig());
     const auto* remaining = findState(messages, "pctrl/state/1234:5678/remaining");
@@ -344,6 +416,45 @@ TEST(state_running_game_is_none_when_idle) {
     CHECK_EQ(*user, std::string("none"));
 }
 
+TEST(state_extra_time_request_is_on_with_attributes) {
+    auto snapshot = makeSnapshot();
+    snapshot.extraTimeRequest.pending = true;
+    snapshot.extraTimeRequest.uid = "1234:5678";
+    snapshot.extraTimeRequest.nickname = "Luis";
+    snapshot.extraTimeRequest.pendingMinutes = 5;
+    snapshot.extraTimeRequest.remainingMinutes = 105;
+
+    const auto messages = buildStates(snapshot, makeConfig());
+    const auto* state = findState(messages, "pctrl/state/extra_time_request");
+    const auto* attributes = findState(messages, "pctrl/state/extra_time_request/attributes");
+    CHECK_TRUE(state != nullptr);
+    CHECK_TRUE(attributes != nullptr);
+    if(state == nullptr || attributes == nullptr) return;
+    CHECK_EQ(*state, std::string("ON"));
+
+    json::Value root;
+    CHECK_TRUE(json::parse(*attributes, root));
+    CHECK_TRUE(root.isObject());
+    CHECK_EQ(root.getString("uid"), std::string("1234:5678"));
+    CHECK_EQ(root.getString("nickname"), std::string("Luis"));
+    CHECK_EQ(root.getInt("pending_minutes"), 5);
+    CHECK_EQ(root.getInt("remaining_minutes"), 105);
+}
+
+TEST(state_extra_time_request_is_off_without_a_request) {
+    const auto messages = buildStates(makeSnapshot(), makeConfig());
+    const auto* state = findState(messages, "pctrl/state/extra_time_request");
+    const auto* attributes = findState(messages, "pctrl/state/extra_time_request/attributes");
+    CHECK_TRUE(state != nullptr);
+    CHECK_TRUE(attributes != nullptr);
+    if(state == nullptr || attributes == nullptr) return;
+    CHECK_EQ(*state, std::string("OFF"));
+    CHECK_EQ(*attributes, std::string("{}"));
+
+    // The testable helper returns the same empty object.
+    CHECK_EQ(buildExtraTimeRequestAttributes(ExtraTimeRequestSnapshot{}), std::string("{}"));
+}
+
 TEST(decode_topic_daily_limit) {
     const auto command = decodeTopic("pctrl/cmd/1234:5678/limit", makeConfig());
     CHECK_TRUE(command.kind == CommandKind::DailyLimit);
@@ -362,6 +473,40 @@ TEST(decode_topic_rejects_unknown_topics) {
     CHECK_TRUE(decodeTopic("pctrl/cmd/", makeConfig()).kind == CommandKind::None);
     CHECK_TRUE(decodeTopic("other/cmd/1234:5678/limit", makeConfig()).kind == CommandKind::None);
     CHECK_TRUE(decodeTopic("pctrl/state/enabled", makeConfig()).kind == CommandKind::None);
+}
+
+TEST(decode_topic_extra_time_dismiss_is_global) {
+    const auto command = decodeTopic("pctrl/cmd/extra_time/dismiss", makeConfig());
+    CHECK_TRUE(command.kind == CommandKind::DismissExtraTime);
+    CHECK_TRUE(command.uid.empty());
+
+    // The global command never accepts a user segment.
+    CHECK_TRUE(decodeTopic("pctrl/cmd/1234:5678/extra_time/dismiss", makeConfig()).kind == CommandKind::None);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/extra_time/dismiss/1234:5678", makeConfig()).kind == CommandKind::None);
+    CHECK_TRUE(decodeTopic("pctrl/cmd/extra_time/other", makeConfig()).kind == CommandKind::None);
+}
+
+TEST(decode_payload_extra_time_dismiss_requires_only_the_token) {
+    auto config = makeConfig();
+
+    auto command = decodeTopic("pctrl/cmd/extra_time/dismiss", config);
+    CHECK_TRUE(decodePayload(command, "{\"token\":\"secret-token-1234\"}", config));
+    CHECK_TRUE(command.authorized);
+    CHECK_TRUE(command.kind == CommandKind::DismissExtraTime);
+
+    command = decodeTopic("pctrl/cmd/extra_time/dismiss", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"nope\"}", config));
+    CHECK_EQ(command.error, std::string("invalid token"));
+
+    command = decodeTopic("pctrl/cmd/extra_time/dismiss", config);
+    CHECK_TRUE(!decodePayload(command, "{}", config));
+    CHECK_EQ(command.error, std::string("invalid token"));
+
+    // An unexpected value is rejected: the dismiss action carries none.
+    command = decodeTopic("pctrl/cmd/extra_time/dismiss", config);
+    CHECK_TRUE(!decodePayload(command, "{\"token\":\"secret-token-1234\",\"value\":15}", config));
+    CHECK_EQ(command.error, std::string("unexpected value"));
+    CHECK_TRUE(!command.authorized);
 }
 
 TEST(decode_payload_accepts_the_configured_token) {

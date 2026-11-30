@@ -64,6 +64,17 @@ namespace alefbet::pctrl::bridge {
         /*! @brief Reads the configuration file once (used at startup). */
         void loadConfiguration();
 
+        /*! @brief Requests a state refresh on the next loop iteration. */
+        void requestStateRefresh();
+
+        /*! @brief Requests a state refresh and forces an OFF/ON transition of the request sensor.
+         *
+         * A new request may replace one that expired but was not yet published
+         * as OFF: without the forced transition, Home Assistant would keep the
+         * sensor ON and the notification automation would not fire again.
+         */
+        void requestExtraTimeStateReset();
+
     private:
         /*! @brief Builds the snapshot published to Home Assistant. */
         Snapshot buildSnapshot();
@@ -88,6 +99,7 @@ namespace alefbet::pctrl::bridge {
         BridgeConfig config_;
         std::atomic<bool> connected_{false};
         std::atomic<bool> dirty_{false};
+        std::atomic<bool> resetExtraTimeState_{false};
 
         MqttClient client_;
         std::map<std::string, std::string> published_;

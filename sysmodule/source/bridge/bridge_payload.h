@@ -35,7 +35,8 @@ namespace alefbet::pctrl::bridge::payload {
         Bedtime,     ///< Sets the bed time of a user (minutes since midnight).
         GameStart,   ///< Sets the earliest play time of a user (minutes since midnight).
         Bonus,       ///< Grants extra minutes to a user for today.
-        Enabled      ///< Enables or disables the parental control.
+        Enabled,     ///< Enables or disables the parental control.
+        DismissExtraTime ///< Dismisses the pending extra time request (global, no user).
     };
 
     /*! @brief A command decoded from an MQTT message. */
@@ -115,6 +116,17 @@ namespace alefbet::pctrl::bridge::payload {
      * reports a remaining time that the console would not honour.
      */
     std::vector<TopicValue> buildStates(const Snapshot& snapshot, const BridgeConfig& config);
+
+    /*! @brief Builds the JSON attributes of the extra time request sensor.
+     *
+     * Returns `{}` when no request is pending, so the retained attributes topic
+     * never keeps the details of a request that was granted or expired.
+     *
+     * @param request Pending request details.
+     * @return A JSON object with uid, nickname, pending_minutes and
+     *         remaining_minutes, or an empty object.
+     */
+    std::string buildExtraTimeRequestAttributes(const ExtraTimeRequestSnapshot& request);
 
     /*! @brief Topic of the availability (online/offline) message. */
     std::string availabilityTopic(const BridgeConfig& config);

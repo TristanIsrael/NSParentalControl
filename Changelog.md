@@ -1,5 +1,41 @@
 # Changelog
 
+## Release 2.6.0
+
+### Sysmodule
+
+- New **extra time request**: a child can ask for more play time from the
+  overlay main menu (no PIN). The request is published to Home Assistant as one
+  global `binary_sensor.pctrl_extra_time_request` with the user, the nickname,
+  the age of the request and the remaining minutes as attributes. The parent
+  grants `+15`, `+30` or `+60` minutes per user, or dismisses the request with a
+  new global `button.pctrl_extra_time_dismiss`.
+- The request is kept in memory only, expires after 30 minutes and is limited
+  to one pending request at a time (no cooldown). A reboot drops it; the granted
+  bonus still uses the existing day-scoped setting and does not change the
+  bedtime or the earliest play time.
+- New notifications `Extra time requested - waiting for a parent`,
+  `Extra play time granted: ...` and `Extra time request dismissed`, translated
+  in French and Simplified Chinese.
+- New IPC commands `RequestExtraTime` and `GetExtraTimeRequestStatus` (the enum
+  and the packed reply structure are kept identical in both `Command.hpp`).
+- `Bridge::requestStateRefresh()` publishes a new request immediately instead of
+  waiting for the next state interval; disabling the parental control drops any
+  pending request.
+
+### Overlay
+
+- New `Request extra time` entry in the main menu while a game is running (no
+  PIN). It shows `Waiting for approval` while a request is pending and explains
+  why the request cannot be made (remote settings blocked, Home Assistant
+  unavailable, parental control disabled).
+- French and Simplified Chinese translations for the new strings.
+
+### Home Assistant
+
+- Extra time request sensor, dismiss button, `+30`/`+60` minute buttons, example
+  automation (`ha/extra-time-request.yaml`) and an updated dashboard.
+
 ## Release 2.5.1
 
 ### Sysmodule

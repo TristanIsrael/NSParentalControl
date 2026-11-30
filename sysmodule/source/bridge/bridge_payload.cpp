@@ -55,7 +55,7 @@ namespace {
     }
 
     /*! @brief Entity identifier of a per-user value ("u_1234_5678_limit"). */
-    std::string entityId(const UserSnapshot& user, const char* field) {
+    std::string entityId(const UserSnapshot& user, const std::string& field) {
         return "u_" + sanitizeId(user.uid) + "_" + field;
     }
 
@@ -338,7 +338,33 @@ namespace alefbet::pctrl::bridge::payload {
                       .key("stat_off").value("OFF")
                       .key("icon").value("mdi:shield-home")
                   .endObject();
+
+            // Global dismiss button of the extra time request (no user)
+            addComponent(components, "extra_time_dismiss", "button");
+            writer.key("extra_time_dismiss").beginObject()
+                      .key("p").value("button")
+                      .key("name").value("Dismiss extra time request")
+                      .key("uniq_id").value("pctrl_extra_time_dismiss")
+                      .key("default_entity_id").value("button.pctrl_extra_time_dismiss")
+                      .key("cmd_t").value(base + "/cmd/extra_time/dismiss")
+                      .key("pl_prs").value(std::string("{\"token\":\"") + config.token + "\"}")
+                      .key("icon").value("mdi:timer-off-outline")
+                  .endObject();
         }
+
+        // Extra time request: one global sensor, detailed by its attributes
+        addComponent(components, "extra_time_request", "binary_sensor");
+        writer.key("extra_time_request").beginObject()
+                  .key("p").value("binary_sensor")
+                  .key("name").value("Extra time requested")
+                  .key("uniq_id").value("pctrl_extra_time_request")
+                  .key("default_entity_id").value("binary_sensor.pctrl_extra_time_request")
+                  .key("stat_t").value(base + "/state/extra_time_request")
+                  .key("json_attr_t").value(base + "/state/extra_time_request/attributes")
+                  .key("pl_on").value("ON")
+                  .key("pl_off").value("OFF")
+                  .key("icon").value("mdi:timer-alert")
+              .endObject();
 
         addComponent(components, "current_user", "sensor");
         writer.key("current_user").beginObject()
@@ -443,18 +469,27 @@ namespace alefbet::pctrl::bridge::payload {
                       .key("icon").value("mdi:clock-start")
                   .endObject();
 
-            // Extra time button
-            const std::string bonusId = entityId(user, "bonus_add");
-            addComponent(components, bonusId, "button");
-            writer.key(bonusId).beginObject()
-                      .key("p").value("button")
-                      .key("name").value(displayName + " add 15 minutes")
-                      .key("uniq_id").value("pctrl_" + bonusId)
-                      .key("default_entity_id").value("button.pctrl_" + sanitizeId(user.uid) + "_bonus_add")
-                      .key("cmd_t").value(commandTopic(base, user.uid, "bonus"))
-                      .key("pl_prs").value(std::string("{\"token\":\"") + config.token + "\",\"value\":15}")
-                      .key("icon").value("mdi:timer-plus")
-                  .endObject();
+            // Extra time buttons: 15, 30 and 60 minutes. The 15-minute entity
+            // keeps its original id and unique id for existing installations.
+            const auto addBonusButton = [&](const std::string& field,
+                                            const std::string& minutesLabel,
+                                            std::uint16_t minutes) {
+                const std::string id = entityId(user, field);
+                addComponent(components, id, "button");
+                writer.key(id).beginObject()
+                          .key("p").value("button")
+                          .key("name").value(displayName + " add " + minutesLabel + " minutes")
+                          .key("uniq_id").value("pctrl_" + id)
+                          .key("default_entity_id").value("button.pctrl_" + sanitizeId(user.uid) + "_" + field)
+                          .key("cmd_t").value(commandTopic(base, user.uid, "bonus"))
+                          .key("pl_prs").value(std::string("{\"token\":\"") + config.token + "\",\"value\":" + std::to_string(minutes) + "}")
+                          .key("icon").value("mdi:timer-plus")
+                      .endObject();
+            };
+
+            addBonusButton("bonus_add", "15", 15);
+            addBonusButton("bonus_add_30", "30", 30);
+            addBonusButton("bonus_add_60", "60", 60);
         }
 
         writer.endObject(); // cmps
@@ -531,13 +566,16 @@ namespace alefbet::pctrl::bridge::payload {
     std::vector<TopicValue> buildStates(const Snapshot& snapshot, const BridgeConfig& config) {
         const std::string& base = config.baseTopic;
         std::vector<TopicValue> messages;
-        messages.reserve(8 + snapshot.users.size() * 6);
+        messages.reserve(10 + snapshot.users.size() * 6);
 
         messages.push_back({base + "/state/enabled", snapshot.enabled ? "ON" : "OFF"});
         messages.push_back({base + "/state/remote_management", snapshot.remoteManagement ? "ON" : "OFF"});
         messages.push_back({base + "/state/current_user", snapshot.currentUser.empty() ? "none" : snapshot.currentUser});
         messages.push_back({base + "/state/running_game", snapshot.runningTitle.empty() ? "none" : snapshot.runningTitle});
         messages.push_back({base + "/state/version", snapshot.version});
+        messages.push_back({base + "/state/extra_time_request", snapshot.extraTimeRequest.pending ? "ON" : "OFF"});
+        messages.push_back({base + "/state/extra_time_request/attributes",
+                            buildExtraTimeRequestAttributes(snapshot.extraTimeRequest)});
 
         for(const auto& user : snapshot.users) {
             const std::string prefix = stateTopic(base, user);
@@ -553,6 +591,27 @@ namespace alefbet::pctrl::bridge::payload {
         return messages;
     }
 
+    /*! @brief Builds the JSON attributes of the extra time request sensor.
+     *
+     * The object stays empty when no request is pending: the topic is retained,
+     * so it must not keep the details of a request that was granted, dismissed
+     * or expired.
+     */
+    std::string buildExtraTimeRequestAttributes(const ExtraTimeRequestSnapshot& request) {
+        json::Writer writer;
+        writer.beginObject();
+
+        if(request.pending) {
+            writer.key("uid").value(request.uid)
+                  .key("nickname").value(request.nickname)
+                  .key("pending_minutes").value(static_cast<unsigned>(request.pendingMinutes))
+                  .key("remaining_minutes").value(static_cast<unsigned>(request.remainingMinutes));
+        }
+
+        writer.endObject();
+        return writer.ok() ? writer.str() : std::string("{}");
+    }
+
     /*! @brief Decodes the command kind and the user from a command topic. */
     Command decodeTopic(std::string_view topic, const BridgeConfig& config) {
         Command command;
@@ -565,6 +624,12 @@ namespace alefbet::pctrl::bridge::payload {
         const std::string_view rest = topic.substr(prefix.size());
         if(rest == "enabled") {
             command.kind = CommandKind::Enabled;
+            return command;
+        }
+
+        // Global command without a user segment
+        if(rest == "extra_time/dismiss") {
+            command.kind = CommandKind::DismissExtraTime;
             return command;
         }
 
@@ -634,6 +699,16 @@ namespace alefbet::pctrl::bridge::payload {
         if(!config.hasValidToken() || !constantTimeEquals(token, config.token)) {
             command.error = "invalid token";
             return false;
+        }
+
+        // The dismiss button only carries the token, like the bonus button
+        if(command.kind == CommandKind::DismissExtraTime) {
+            if(root.get("value") != nullptr) {
+                command.error = "unexpected value";
+                return false;
+            }
+            command.authorized = true;
+            return true;
         }
 
         // The button sends a fixed payload, everything else sends a value

@@ -101,6 +101,9 @@ namespace alefbet::pctrl::srv {
             Ipc::Result getBridgeStatus(Ipc::Request*);
             Ipc::Result setRemoteManagement(Ipc::Request*);
 
+            Ipc::Result requestExtraTime(Ipc::Request*);
+            Ipc::Result getExtraTimeRequestStatus(Ipc::Request*);
+
         private:
             bool is_ready_ = false;
             bool session_opened_ = false;

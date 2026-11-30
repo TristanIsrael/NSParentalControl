@@ -181,6 +181,30 @@ token. See `docs/home-assistant.md`.
 | K17 | Change `base_topic` in `bridge.json`, wait for the reconnect | The old availability topic becomes retained `offline`; the new topic becomes `online`; no stale `online` remains |
 | K18 | Home Assistant older than 2026.5 | The `time` entities are absent; the sensors, limit and bonus button still work (see the requirement in `docs/home-assistant.md`) |
 
+### L. Extra time requests (2.6)
+
+Prerequisites: same `bridge.json` as section K with a valid token and
+`remote_management: true`, a game running with User A, the overlay main menu
+open (no PIN), Home Assistant connected.
+
+| ID | Steps | Expected |
+|---|---|---|
+| L1 | Overlay → `Request extra time` | Notification `Extra time requested - waiting for a parent`; the entry shows `Waiting for approval`; `binary_sensor.pctrl_extra_time_request` becomes `on`; attributes contain User A's UID, nickname, `pending_minutes` 0 and the remaining minutes |
+| L2 | Press `+15` for User A in Home Assistant | Bonus +15 min, remaining +15; the request becomes `off` with `{}` attributes; notification `Extra play time granted: 0h 15mn`; log `[Bridge] 15 bonus minutes granted remotely to ...` |
+| L3 | Repeat L1 then press `+30`, then L1 and `+60` | Same as L2 with the matching duration; the three buttons keep their 15/30/60 payloads |
+| L4 | Repeat L1 then press `Dismiss extra time request` | Request cleared, sensor `off`, notification `Extra time request dismissed`, no bonus added |
+| L5 | Repeat L1, wait 31 minutes without answering | Sensor back to `off` and attributes `{}`; the overlay entry is clickable again; a new request is accepted immediately (no cooldown) |
+| L6 | Request with User A, then (without answering) request again from the same or another user | The second request is refused (`Waiting for approval`, IPC result 1); only one request exists |
+| L7 | Set `enabled: false` in `bridge.json` (or rename the file), open the overlay with a game running | The `Request extra time` entry is hidden; a direct IPC request returns result 3; no request is published |
+| L8 | Admin → `Remote settings` → `Blocked`, open the overlay with a game running | The entry shows `Remote settings are blocked`; a direct IPC request returns result 4 |
+| L9 | Request, then reboot the console and reopen the overlay | The request is gone (memory only); no `on` state after the bridge reconnects; the previously granted bonus is still there |
+| L10 | Stop the broker, request extra time, then restart the broker | The request is kept in memory; the console keeps enforcing the rules; on reconnection the state topic/attributes are published and Home Assistant shows the request (if not expired) |
+| L11 | Request extra time, put the console to sleep, press `+15` while it sleeps, wake it | The command is not queued (QoS 0): no bonus is applied; the request expires after 30 min |
+| L12 | Set User A's bed time to the current time + 2 minutes, request and grant `+60` | The game is still closed at the bed time: the bonus only extends the daily limit, it does not move the playtime window |
+| L13 | Disable the parental control from the admin menu with the bridge enabled, then reopen the overlay with a game running | The `Request extra time` entry is hidden and nothing is published; a direct IPC request returns result 5 |
+| L14 | Use an invalid token, restart the sysmodule | The dismiss button is not discovered; a dismiss command is rejected with `invalid token`; the request sensor stays read-only |
+
+
 ## 4. Acceptance criteria
 
 The feature is accepted when:
@@ -188,8 +212,9 @@ The feature is accepted when:
 1. All tests of sections **A, B, C, E, F, G** are PASS.
 2. All tests of sections **D, H, I** are PASS, except items marked **NEEDS-CONFIRMATION** which must have an explicit maintainer decision recorded (and the behavior documented in `docs/playtime-window.md` accordingly).
 3. For the Home Assistant bridge, K1, K2, K3, K5, K6 and K10 are PASS; the others are PASS with a broker available.
-3. No regression in section I.
-4. `sysmodule.log` at DEBUG level shows consistent window/tamper lines for every blocked session (no missing log, no crash, no duplicated entries per minute).
+4. For the extra time requests, L1, L2, L4, L5, L6 and L12 are PASS; the others are PASS with a broker and a console available.
+5. No regression in section I.
+6. `sysmodule.log` at DEBUG level shows consistent window/tamper lines for every blocked session (no missing log, no crash, no duplicated entries per minute).
 
 ## 5. Known limitations to keep in mind
 
@@ -210,6 +235,7 @@ In addition to the on-device cases of sections 3–5, the logic is covered by co
 | `tests/switch_only_test.cpp` | Toolchain only — `make -C tests switch` (needs devkitPro, not run on the host) | Checks the libnx base types (`u8`/`u16`/`u32`/`u64`/`s32`/`s64`) have the target ABI sizes, and that the pure logic + command contract also build and run under the real AArch64 toolchain |
 | `tests/json_test.cpp` | Host — `make -C tests` | JSON writer/parser of the bridge: escaping, nested containers, unicode escapes incl. surrogate pairs, invalid/truncated input, depth and size limits |
 | `tests/mqtt_packet_test.cpp` | Host — `make -C tests` | MQTT 3.1.1 codec: remaining-length varint, exact CONNECT bytes, PUBLISH/SUBSCRIBE/PUBACK, round-trips, incomplete vs malformed packets |
-| `tests/bridge_payload_test.cpp` | Host — `make -C tests` | Discovery payload (valid JSON, one component per user, token template, escaped names), state topics, remaining time with bonus, command topic/payload decoding, token and range validation |
+| `tests/bridge_payload_test.cpp` | Host — `make -C tests` | Discovery payload (valid JSON, one component per user, token template, escaped names), state topics, remaining time with bonus, command topic/payload decoding, token and range validation, extra time request sensor/attributes, global dismiss command and the +15/+30/+60 buttons |
+| `tests/extra_time_request_test.cpp` | Host — `make -C tests` | In-memory extra time request store: acceptance, one pending request, 30-minute expiry without cooldown, `clear` by UID, `clearAll`, `pendingMinutes` |
 
 The on-device **integration** tests — an IPC round-trip against the running service, `Monitor::loop` with real time/account, and actual game blocking — are the cases of sections 3–5 above. They require a console and cannot be compiled or run on the development host.

@@ -1,0 +1,31 @@
+# Example Home Assistant automation for an extra time request.
+#
+# 1. Replace mobile_app_REPLACE_ME by the notify service of the parent phone
+#    (Settings -> Devices & services -> Mobile App -> the device -> its notify
+#    service, shown at the bottom of the device page).
+# 2. Reload the automations (Developer tools -> YAML -> Automations) or restart
+#    Home Assistant.
+#
+# The request is global: only one request can be pending at a time, whatever
+# the console user. It expires 30 minutes after it was made.
+#
+# Nothing is granted automatically: open the Parental Control dashboard (or the
+# device page) and press the +15, +30 or +60 minutes button of the child, or
+# "Dismiss extra time request" to refuse it.
+
+alias: Parental control - extra time request
+description: Notify the parent when a child asks for more play time from the console.
+mode: single
+trigger:
+  - platform: state
+    entity_id: binary_sensor.pctrl_extra_time_request
+    to: "on"
+condition: []
+action:
+  - action: notify.mobile_app_REPLACE_ME
+    data:
+      title: Extra time requested
+      message: >-
+        {{ state_attr('binary_sensor.pctrl_extra_time_request', 'nickname') }}
+        asks for more play time ({{ state_attr('binary_sensor.pctrl_extra_time_request', 'remaining_minutes') }}
+        minutes left today). Grant +15, +30 or +60 minutes, or dismiss the request.

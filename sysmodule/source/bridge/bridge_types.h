@@ -39,6 +39,15 @@ namespace alefbet::pctrl::bridge {
         std::uint16_t gameStart = 0;      ///< Earliest play time in minutes since midnight (0 = not set).
     };
 
+    /*! @brief Extra time request waiting for a parent decision. */
+    struct ExtraTimeRequestSnapshot {
+        bool pending = false;              ///< A request is waiting for a parent.
+        std::string uid;                   ///< Account UID of the child who asked (empty when none).
+        std::string nickname;              ///< Nickname of that child (or its UID when unknown).
+        std::uint16_t pendingMinutes = 0;  ///< Minutes since the request.
+        std::uint16_t remainingMinutes = 0; ///< Minutes left today for that child (0 when unknown).
+    };
+
     /*! @brief State of the console published to Home Assistant. */
     struct Snapshot {
         bool enabled = true;                 ///< Parental control enabled on the console.
@@ -49,6 +58,7 @@ namespace alefbet::pctrl::bridge {
         std::string runningTitle;            ///< Name of the running application (empty if none).
         std::string runningTitleId;          ///< Title ID of the running application, in hex (empty if none).
         std::vector<UserSnapshot> users;     ///< One entry per console user.
+        ExtraTimeRequestSnapshot extraTimeRequest; ///< Pending extra time request, if any.
     };
 
     /*! @brief A topic/payload pair, relative to the configured base topic. */

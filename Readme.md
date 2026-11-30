@@ -58,6 +58,7 @@ Parental control has the following features:
 - When the time is out, the system is blocked (since 1.0)
 - Be notified every 15 minutes and every minute in the last 5 minutes (since 1.2)
 - Get usage history (since 1.2)
+- Request extra play time from the console; the request is notified in Home Assistant (since 2.6)
 
 **Administrator** (protected by a PIN code)
 - Define a PIN to protect setup access - *default PIN is A A A A* (since 1.0)
@@ -67,7 +68,7 @@ Parental control has the following features:
 - Choose the log level between Debug and Information (since 1.2)
 - Define individual limits (since 1.3)
 - Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5; Home Assistant 2026.5 or later is required for the bed time and play start `time` entities)
-- Grant extra play time for the day from Home Assistant (since 2.5)
+- Grant extra play time for the day from Home Assistant (since 2.5), in 15, 30 or 60-minute blocks and dismiss requests (since 2.6)
 - Define bed time (since 2.1)
 - Define the playtime window: earliest allowed play time and bed time (since 2.2)
 

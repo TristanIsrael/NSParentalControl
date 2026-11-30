@@ -32,6 +32,7 @@
 #include "monitor.h"
 #include "bridge/bridge.h"
 #include "notifications_controller.h"
+#include "extra_time_request.h"
 
 using namespace alefbet::pctrl::logger;
 using namespace alefbet::pctrl::database::history;
@@ -552,6 +553,15 @@ namespace alefbet::pctrl::srv {
         saveSetting(setting);
         enabled_ = isEnabled;
 
+        if(!enabled_) {
+            // A pending request cannot be granted from Home Assistant anymore:
+            // the bridge stops enforcing writes and the request is dropped.
+            extra_time::clearAll();
+            if(bridge_ != nullptr) {
+                bridge_->requestStateRefresh();
+            }
+        }
+
         if(monitor_ == nullptr) {
             // The monitor thread has not registered itself yet (startup)
             logError("[Service] Monitor not initialized\n");
@@ -981,6 +991,12 @@ namespace alefbet::pctrl::srv {
             case Ipc::Command::SetRemoteManagement: {
                 return setRemoteManagement(request);
             }
+            case Ipc::Command::RequestExtraTime: {
+                return requestExtraTime(request);
+            }
+            case Ipc::Command::GetExtraTimeRequestStatus: {
+                return getExtraTimeRequestStatus(request);
+            }
             default: {
                 logError("[Service] command %i not supported.\n", request->cmd());                
                 return Ipc::Result::BadInput;
@@ -1061,6 +1077,116 @@ namespace alefbet::pctrl::srv {
             return Ipc::Result::Error;
         }
 
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Records an extra time request for the current user.
+     *
+     * The request carries no duration: the parent chooses the number of extra
+     * minutes from Home Assistant. It is refused when the parental control is
+     * disabled, when no game or user is active, when the bridge cannot publish
+     * it, or when the remote settings are blocked.
+     *
+     * @param request IPC request without argument. Reply: ExtraTimeRequestStatus.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::requestExtraTime(Ipc::Request* request) {
+        Ipc::ExtraTimeRequestStatus status{0, 0, 0};
+
+        if(!helpers::isEnabled()) {
+            logDebug("[Service] Extra time request refused: parental control disabled\n");
+            status.result = 5;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto pid = helpers::getRunningApplicationPid();
+        const auto user = helpers::getCurrentUser();
+        if(pid == 0 || !user.isValid() || helpers::isUserSelectionInProgress()) {
+            logDebug("[Service] Extra time request refused: no user / app started\n");
+            status.result = 2;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        if(bridge_ == nullptr) {
+            logDebug("[Service] Extra time request refused: bridge not available\n");
+            status.result = 3;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto bridgeStatus = bridge_->status();
+        if(!bridgeStatus.enabled) {
+            logDebug("[Service] Extra time request refused: bridge not available\n");
+            status.result = 3;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        if(!bridgeStatus.remoteManagement) {
+            logDebug("[Service] Extra time request refused: remote settings blocked\n");
+            status.result = 4;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const s64 now = helpers::getSteadyClockSeconds();
+        if(now < 0) {
+            logError("[Service] Cannot record the extra time request: the monotonic clock is unavailable\n");
+            status.result = 6;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto nowSeconds = static_cast<std::uint64_t>(now);
+        const std::string uid = helpers::accountUidToString(user.uid);
+        const auto result = extra_time::request(uid, nowSeconds);
+
+        if(result == extra_time::RequestResult::Accepted) {
+            logInfo("[Service] Extra time requested by %s\n", user.nickname.c_str());
+            NotificationsController::notifyExtraTimeRequested();
+            bridge_->requestExtraTimeStateReset();
+        } else {
+            // Another request is already waiting for a parent: the reply still
+            // describes it so the overlay shows the waiting state.
+            logDebug("[Service] Extra time request already pending\n");
+            status.result = 1;
+        }
+
+        const auto pending = extra_time::pending(nowSeconds);
+        status.pending = pending.has_value() ? 1 : 0;
+        status.pendingMinutes = extra_time::pendingMinutes(nowSeconds);
+
+        request->appendReplyValue(status);
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Returns the extra time request waiting for a parent.
+     *
+     * An expired request is dropped here, so the overlay reflects the same
+     * 30-minute lifetime as the bridge.
+     *
+     * @param request IPC request without argument. Reply: ExtraTimeRequestStatus.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::getExtraTimeRequestStatus(Ipc::Request* request) {
+        Ipc::ExtraTimeRequestStatus status{0, 0, 0};
+
+        const s64 now = helpers::getSteadyClockSeconds();
+        if(now < 0) {
+            logError("[Service] Cannot read the extra time request: the monotonic clock is unavailable\n");
+            status.result = 6;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto nowSeconds = static_cast<std::uint64_t>(now);
+        const auto pending = extra_time::pending(nowSeconds);
+        status.pending = pending.has_value() ? 1 : 0;
+        status.pendingMinutes = extra_time::pendingMinutes(nowSeconds);
+
+        request->appendReplyValue(status);
         return Ipc::Result::Ok;
     }
 

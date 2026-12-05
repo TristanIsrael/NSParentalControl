@@ -1,0 +1,2944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>NS Parental Control - MQTT Dashboard</title>
+<!--
+  NS Parental Control - standalone MQTT dashboard.
+  Version 1.0.0. No backend: the page talks to the optional bridge through
+  MQTT over WebSocket. MQTT.js 5.16.1 is vendored in vendor/mqtt.min.js (MIT,
+  see vendor/mqtt.LICENSE).
+-->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%235eead4' d='M32 4 56 14v18c0 14-10 24-24 28C18 56 8 46 8 32V14z'/%3E%3Cpath fill='%23071a18' d='m26 33 4 4 8-9' stroke='%23071a18' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070d13;
+    --bg-shade: #0a1119;
+    --surface: #101a24;
+    --surface-2: #152230;
+    --surface-3: #1b2a39;
+    --border: #26394b;
+    --border-strong: #35506a;
+    --text: #e9f1f8;
+    --muted: #a3b4c5;
+    --faint: #7f92a5;
+    --accent: #5eead4;
+    --accent-strong: #2dd4bf;
+    --accent-ink: #04211e;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --danger: #fb7185;
+    --info: #7dd3fc;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --shadow: 0 18px 48px rgba(0, 0, 0, .28);
+    --focus: 0 0 0 3px rgba(94, 234, 212, .42);
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { min-height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text);
+    background:
+      radial-gradient(circle at 12% -10%, rgba(45, 212, 191, .13), transparent 34rem),
+      radial-gradient(circle at 95% 8%, rgba(125, 211, 252, .07), transparent 28rem),
+      var(--bg);
+    font-family: var(--font);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  [hidden] { display: none !important; }
+  h1, h2, h3, p, dl, dd, ol { margin: 0; }
+  button, input { font: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  a { color: var(--accent); }
+  svg { display: block; }
+
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0);
+    white-space: nowrap; border: 0;
+  }
+
+  .skip-link {
+    position: fixed;
+    z-index: 100;
+    top: .5rem; left: .5rem;
+    transform: translateY(-180%);
+    padding: .7rem 1rem;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 750;
+    text-decoration: none;
+  }
+  .skip-link:focus { transform: none; }
+
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus);
+  }
+
+  .app-shell {
+    width: min(100%, 1160px);
+    margin: 0 auto;
+    padding: 16px;
+  }
+
+  .app-header {
+    display: grid;
+    gap: 16px;
+    padding: 8px 0 4px;
+  }
+  .topline {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 46px; height: 46px;
+    flex: none;
+    border: 1px solid rgba(94, 234, 212, .38);
+    border-radius: 13px;
+    background: linear-gradient(145deg, rgba(94, 234, 212, .18), rgba(94, 234, 212, .03));
+    color: var(--accent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+  .brand-mark svg { width: 27px; height: 27px; }
+  .brand-copy { min-width: 0; }
+  .eyebrow {
+    color: var(--accent);
+    font-size: .68rem;
+    font-weight: 750;
+    letter-spacing: .14em;
+    line-height: 1.35;
+    text-transform: uppercase;
+  }
+  .brand h1 {
+    margin-top: 1px;
+    font-size: clamp(1.32rem, 3vw, 1.8rem);
+    line-height: 1.15;
+    letter-spacing: -.022em;
+  }
+  .brand-subtitle {
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: .86rem;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .42rem;
+    min-height: 44px;
+    padding: .58rem .9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: .87rem;
+    font-weight: 680;
+    text-align: center;
+    text-decoration: none;
+    transition: background-color .14s ease, border-color .14s ease, transform .14s ease;
+  }
+  .button:hover:not(:disabled) { background: var(--surface-3); border-color: #476581; }
+  .button:active:not(:disabled) { transform: translateY(1px); }
+  .button:disabled { opacity: .48; }
+  .button--primary {
+    border-color: var(--accent-strong);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .button--primary:hover:not(:disabled) { background: #8af5e4; border-color: #8af5e4; }
+  .button--ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+  }
+  .button--ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .055); border-color: var(--border); color: var(--text); }
+  .button--danger { color: #fecdd3; border-color: rgba(251, 113, 133, .42); background: rgba(251, 113, 133, .09); }
+  .button--danger:hover:not(:disabled) { background: rgba(251, 113, 133, .16); border-color: rgba(251, 113, 133, .65); }
+  .button--small { min-height: 36px; padding: .34rem .62rem; font-size: .79rem; border-radius: 8px; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: .2rem .62rem;
+    border: 1px solid rgba(94, 234, 212, .5);
+    border-radius: 999px;
+    background: rgba(94, 234, 212, .1);
+    color: var(--accent);
+    font-size: .72rem;
+    font-weight: 800;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+
+  .status-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--border);
+    box-shadow: var(--shadow);
+  }
+  .status-item {
+    min-width: 0;
+    padding: 11px 13px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .035), transparent 80%), var(--surface);
+  }
+  .status-item dt {
+    color: var(--faint);
+    font-size: .64rem;
+    font-weight: 750;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+  .status-item dd {
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+    font-size: .9rem;
+    font-weight: 660;
+    line-height: 1.3;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .42rem;
+    padding: .17rem .58rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .035);
+    color: var(--muted);
+    font-size: .76rem;
+    font-weight: 700;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .pill::before {
+    content: "";
+    width: .48rem; height: .48rem;
+    flex: none;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill--online, .pill--on { border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .1); color: #6ee7b7; }
+  .pill--offline, .pill--off { border-color: rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .09); color: #fda4af; }
+  .pill--unknown { color: var(--faint); }
+  .pill--demo { border-color: rgba(94, 234, 212, .5); background: rgba(94, 234, 212, .1); color: var(--accent); }
+
+  main { display: grid; gap: 16px; margin-top: 16px; }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(255, 255, 255, .026), transparent 34%), var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  .connection-panel { padding: clamp(16px, 3vw, 26px); }
+  .panel-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 17px;
+  }
+  .panel-heading h2 { font-size: clamp(1.06rem, 2.4vw, 1.28rem); letter-spacing: -.012em; }
+  .panel-heading p { margin-top: 4px; max-width: 64ch; color: var(--muted); font-size: .88rem; }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(120px, .5fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .field { display: grid; gap: 6px; min-width: 0; }
+  .field--wide { grid-column: 1 / -1; }
+  .field > label, .field-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--text);
+    font-size: .81rem;
+    font-weight: 680;
+  }
+  .field-label output { color: var(--accent); font-family: var(--mono); font-size: .76rem; font-weight: 600; }
+  .field-help { color: var(--faint); font-size: .76rem; line-height: 1.4; }
+  .field-help--warn { color: var(--warning); }
+  .field-help--ok { color: var(--success); }
+
+  input[type="text"],
+  input[type="password"],
+  input[type="number"],
+  input[type="time"] {
+    width: 100%;
+    min-height: 44px;
+    padding: .55rem .7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: #0b141d;
+    color: var(--text);
+    font-size: .9rem;
+    transition: border-color .14s ease, box-shadow .14s ease;
+  }
+  input::placeholder { color: #66798c; }
+  input:hover:not(:disabled) { border-color: #476581; }
+  input:disabled { opacity: .5; }
+  input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px rgba(251, 113, 133, .25); }
+  input[type="time"] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .check-field {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    min-height: 44px;
+    padding: .45rem .2rem;
+    font-size: .84rem;
+    font-weight: 620;
+  }
+  .check-field input {
+    width: 1.12rem; height: 1.12rem;
+    margin: 0;
+    accent-color: var(--accent-strong);
+    flex: none;
+  }
+
+  .security-note {
+    margin-top: 16px;
+    padding: 11px 13px;
+    border: 1px solid rgba(251, 191, 36, .26);
+    border-left: 3px solid var(--warning);
+    border-radius: 8px;
+    background: rgba(251, 191, 36, .065);
+    color: #f4d58a;
+    font-size: .8rem;
+    line-height: 1.5;
+  }
+  .security-note strong { color: #fde68a; }
+
+  .form-actions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+    margin-top: 17px;
+  }
+  .form-actions .clear-action { margin-left: auto; }
+  .connection-message {
+    margin-top: 10px;
+    color: var(--muted);
+    font-size: .81rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .connection-message[data-state="success"] { color: #6ee7b7; }
+  .connection-message[data-state="warning"] { color: var(--warning); }
+  .connection-message[data-state="error"] { color: #fda4af; }
+  .connection-message[data-state="info"] { color: var(--muted); }
+
+  details.advanced {
+    margin-top: 14px;
+    border-top: 1px solid var(--border);
+    padding-top: 11px;
+  }
+  details.advanced summary {
+    width: fit-content;
+    color: var(--muted);
+    font-size: .8rem;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  details.advanced summary:hover { color: var(--text); }
+  details.advanced .field { margin-top: 11px; max-width: 340px; }
+
+  .global-banner {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 13px 15px;
+    border: 1px solid rgba(125, 211, 252, .3);
+    border-left: 4px solid var(--info);
+    border-radius: var(--radius-sm);
+    background: rgba(125, 211, 252, .065);
+  }
+  .global-banner[data-variant="warning"] {
+    border-color: rgba(251, 191, 36, .3);
+    border-left-color: var(--warning);
+    background: rgba(251, 191, 36, .07);
+  }
+  .global-banner h2 { font-size: .9rem; line-height: 1.4; }
+  .global-banner p { margin-top: 2px; color: var(--muted); font-size: .8rem; line-height: 1.45; }
+  .global-banner__mark {
+    display: grid;
+    place-items: center;
+    width: 26px; height: 26px;
+    flex: none;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    color: var(--info);
+    font-size: .84rem;
+    font-weight: 900;
+  }
+  .global-banner[data-variant="warning"] .global-banner__mark { color: var(--warning); }
+
+  .demo-notice {
+    padding: 13px 15px;
+    border: 1px solid rgba(94, 234, 212, .3);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: rgba(94, 234, 212, .065);
+    color: var(--muted);
+    font-size: .81rem;
+    line-height: 1.5;
+  }
+  .demo-notice strong { color: var(--accent); }
+
+  .request-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 18px;
+    align-items: center;
+    padding: clamp(16px, 3vw, 22px);
+    border-color: rgba(251, 191, 36, .4);
+    background:
+      linear-gradient(110deg, rgba(251, 191, 36, .13), rgba(251, 191, 36, .025) 58%, transparent),
+      var(--surface);
+  }
+  .request-banner .eyebrow { color: var(--warning); }
+  .request-banner h2 {
+    margin-top: 2px;
+    font-size: clamp(1.1rem, 3vw, 1.42rem);
+    letter-spacing: -.015em;
+  }
+  .request-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 16px;
+    margin-top: 7px;
+    color: var(--muted);
+    font-size: .82rem;
+  }
+  .request-meta strong { color: var(--text); font-family: var(--mono); font-size: .8rem; }
+  .request-actions { display: grid; gap: 8px; min-width: 224px; }
+  .request-actions .button-row { display: flex; gap: 7px; }
+  .request-actions .button { flex: 1; white-space: nowrap; }
+
+  .section-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 4px 2px -3px;
+  }
+  .section-heading h2 { font-size: 1.06rem; letter-spacing: -.01em; }
+  .section-hint { color: var(--faint); font-size: .8rem; }
+
+  .user-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .user-card { padding: clamp(15px, 3vw, 21px); }
+  .user-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 9px;
+  }
+  .user-identity { min-width: 0; }
+  .user-identity h3 {
+    overflow-wrap: anywhere;
+    font-size: 1.18rem;
+    letter-spacing: -.015em;
+    line-height: 1.25;
+  }
+  .user-meta {
+    margin-top: 3px;
+    color: var(--faint);
+    font-size: .74rem;
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .user-meta .meta-extra { color: var(--muted); font-family: var(--font); }
+
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 15px;
+  }
+  .metric {
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-2);
+  }
+  .metric dt {
+    color: var(--faint);
+    font-size: .62rem;
+    font-weight: 750;
+    letter-spacing: .075em;
+    line-height: 1.3;
+    text-transform: uppercase;
+  }
+  .metric dd {
+    margin-top: 2px;
+    font-size: clamp(1.3rem, 4vw, 1.62rem);
+    font-weight: 720;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .metric .unit { margin-left: 2px; color: var(--faint); font-size: .65rem; font-weight: 600; }
+  .metric-value.is-low { color: var(--warning); }
+  .metric-value.is-empty { color: var(--danger); }
+
+  .meter-wrap { margin-top: 12px; }
+  progress.meter {
+    display: block;
+    width: 100%;
+    height: 7px;
+    overflow: hidden;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0;
+    border-radius: 99px;
+    background: #0a121a;
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  progress.meter::-webkit-progress-bar {
+    border-radius: 99px;
+    background: #0a121a;
+  }
+  progress.meter::-webkit-progress-value {
+    border-radius: 99px;
+    background: var(--accent-strong);
+    transition: width .25s ease;
+  }
+  progress.meter::-moz-progress-bar {
+    border-radius: 99px;
+    background: var(--accent-strong);
+    transition: width .25s ease;
+  }
+  progress.meter.is-low::-webkit-progress-value { background: var(--warning); }
+  progress.meter.is-full::-webkit-progress-value { background: var(--danger); }
+  progress.meter.is-low::-moz-progress-bar { background: var(--warning); }
+  progress.meter.is-full::-moz-progress-bar { background: var(--danger); }
+  .meter-text { margin-top: 4px; color: var(--faint); font-size: .72rem; }
+
+  .user-card .field { margin-top: 14px; }
+  .range-row { display: flex; align-items: center; gap: 10px; }
+  input[type="range"] {
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    accent-color: var(--accent-strong);
+    cursor: pointer;
+  }
+  input[type="range"]:disabled { cursor: not-allowed; }
+  .time-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+    gap: 10px;
+  }
+  .time-grid .field { margin-top: 0; }
+  .time-grid .field-help { margin-top: -1px; }
+
+  .button-row { display: flex; gap: 7px; }
+  .button-row .button { flex: 1; min-width: 0; }
+  .card-status {
+    margin-top: 12px;
+    min-height: 0;
+    color: var(--muted);
+    font-size: .78rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .card-status:empty { display: none; }
+  [data-kind="pending"] { color: var(--info); }
+  [data-kind="success"] { color: var(--success); }
+  [data-kind="warning"] { color: var(--warning); }
+  [data-kind="info"] { color: var(--muted); }
+
+  .log-card { margin-top: 20px; padding: 15px; }
+  .log-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 9px;
+  }
+  .log-head h2 { font-size: .92rem; }
+  .event-log {
+    max-height: 220px;
+    overflow: auto;
+    margin: 0;
+    padding: 7px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: #060b10;
+    font-family: var(--mono);
+    font-size: .74rem;
+    line-height: 1.5;
+    list-style: none;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .event-log li {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 2px 4px;
+    color: #bdcbd8;
+  }
+  .log-time { flex: none; color: #64788c; font-variant-numeric: tabular-nums; }
+  .log-level { flex: none; min-width: 3.4em; font-size: .64rem; font-weight: 800; letter-spacing: .055em; text-transform: uppercase; }
+  .log-level--info { color: #7dd3fc; }
+  .log-level--success { color: #6ee7b7; }
+  .log-level--warning { color: #fcd34d; }
+  .log-level--error { color: #fda4af; }
+  .log-message { min-width: 0; overflow-wrap: anywhere; }
+  .event-log:empty::before { content: "No events yet."; color: var(--faint); }
+
+  .app-footer {
+    display: grid;
+    gap: 10px;
+    padding: 18px 2px 28px;
+    color: var(--faint);
+    font-size: .73rem;
+    line-height: 1.5;
+  }
+  .app-footer p { max-width: 85ch; }
+  .app-footer a { color: var(--muted); }
+
+  dialog {
+    width: min(440px, calc(100vw - 32px));
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, .6);
+  }
+  dialog::backdrop { background: rgba(2, 7, 11, .72); backdrop-filter: blur(2px); }
+  dialog form { display: grid; gap: 12px; padding: 20px; }
+  dialog h2 { font-size: 1.06rem; }
+  dialog p { color: var(--muted); font-size: .84rem; }
+  dialog .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-top: 4px; }
+  dialog .dialog-actions .button { flex: none; }
+
+  @media (max-width: 820px) {
+    .form-grid { grid-template-columns: minmax(0, 1fr); }
+    .field--wide { grid-column: auto; }
+    .request-banner { grid-template-columns: minmax(0, 1fr); }
+    .request-actions { min-width: 0; }
+  }
+
+  @media (max-width: 540px) {
+    .app-shell { padding: 11px; }
+    .header-actions { width: 100%; }
+    .header-actions .button { flex: 1; }
+    .form-actions .button { flex: 1; }
+    .form-actions .clear-action { flex-basis: 100%; margin-left: 0; }
+    .request-actions .button-row .button { font-size: .81rem; padding-inline: .45rem; }
+    .metrics { gap: 5px; }
+    .metric { padding: 7px 6px; }
+    .metric dt { letter-spacing: .035em; }
+    .user-card { padding: 14px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to dashboard</a>
+
+<div class="app-shell">
+  <header class="app-header">
+    <div class="topline">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none">
+            <path d="M24 5 41 12v13c0 10-7.1 17.6-17 20.5C14.1 42.6 7 35 7 25V12L24 5Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="m17.5 24.5 4.4 4.5 8.8-9.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <p class="eyebrow">NS Parental Control</p>
+          <h1>MQTT Dashboard</h1>
+          <p class="brand-subtitle">Parental control at a glance, without Home Assistant.</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="demo-badge" class="badge" hidden>Demo mode</span>
+        <button id="connection-toggle" class="button button--ghost" type="button" aria-expanded="true" aria-controls="connection-panel">Hide settings</button>
+        <button id="demo-button" class="button" type="button">Try demo</button>
+      </div>
+    </div>
+
+    <section aria-labelledby="console-status-title">
+      <h2 id="console-status-title" class="visually-hidden">Console status</h2>
+      <dl class="status-strip">
+        <div class="status-item">
+          <dt>Broker link</dt>
+          <dd><span id="broker-pill" class="pill pill--unknown">Disconnected</span></dd>
+        </div>
+        <div class="status-item">
+          <dt>Console</dt>
+          <dd><span id="availability-pill" class="pill pill--unknown">Unknown</span></dd>
+        </div>
+        <div class="status-item">
+          <dt>Parental control</dt>
+          <dd><span id="enabled-pill" class="pill pill--unknown">Unknown</span></dd>
+        </div>
+        <div class="status-item">
+          <dt>Version</dt>
+          <dd id="version-value">—</dd>
+        </div>
+        <div class="status-item">
+          <dt>Current user</dt>
+          <dd id="current-user-value">—</dd>
+        </div>
+        <div class="status-item">
+          <dt>Running game</dt>
+          <dd id="running-game-value">—</dd>
+        </div>
+      </dl>
+    </section>
+  </header>
+
+  <main id="main">
+    <noscript>
+      <section class="global-banner" data-variant="warning">
+        <span class="global-banner__mark" aria-hidden="true">!</span>
+        <div>
+          <h2>JavaScript is required</h2>
+          <p>This dashboard connects to the MQTT broker from the browser. Enable JavaScript to use it.</p>
+        </div>
+      </section>
+    </noscript>
+
+    <section id="connection-panel" class="card connection-panel" aria-labelledby="connection-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="connection-title">Connect to the bridge</h2>
+          <p>The dashboard talks directly to your MQTT broker over WebSocket. It needs no backend and no Home Assistant installation. Changes to these fields apply when you choose Connect or Reconnect.</p>
+        </div>
+      </div>
+
+      <form id="connection-form" novalidate>
+        <div class="form-grid">
+          <div class="field">
+            <label for="broker-host">Broker host or IP</label>
+            <input id="broker-host" name="host" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.10" required>
+          </div>
+          <div class="field">
+            <label for="broker-port">WebSocket port</label>
+            <input id="broker-port" name="port" type="number" inputmode="numeric" min="1" max="65535" step="1" value="9001" required>
+          </div>
+          <div class="field field--wide">
+            <label class="check-field">
+              <input id="ws-tls" name="tls" type="checkbox">
+              <span>Use TLS (<code>wss</code>)</span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="broker-username">Broker username <span class="field-help">(optional)</span></label>
+            <input id="broker-username" name="username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pctrl">
+          </div>
+          <div class="field">
+            <label for="broker-password">Broker password <span class="field-help">(optional)</span></label>
+            <input id="broker-password" name="password" type="password" autocomplete="off" placeholder="Broker password">
+          </div>
+          <div class="field">
+            <label for="base-topic">Base topic</label>
+            <input id="base-topic" name="baseTopic" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="pctrl" required>
+            <p class="field-help">Use exactly the <code>base_topic</code> from <code>bridge.json</code> (default <code>pctrl</code>, without a trailing slash unless the bridge uses one).</p>
+          </div>
+          <div class="field">
+            <label for="bridge-token">Bridge token <span class="field-help">(optional)</span></label>
+            <input id="bridge-token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="Token from bridge.json">
+            <p id="token-hint" class="field-help">Without a token the dashboard is read-only.</p>
+          </div>
+        </div>
+
+        <details class="advanced">
+          <summary>Advanced connection settings</summary>
+          <div class="field">
+            <label for="ws-path">WebSocket path</label>
+            <input id="ws-path" name="path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="/mqtt">
+            <p class="field-help">Mosquitto accepts any path on a WebSocket listener. Use <code>/mqtt</code> unless your broker requires another one.</p>
+          </div>
+        </details>
+
+        <p class="security-note">
+          <strong>Stored in this browser.</strong> Connecting saves the broker password and the bridge token in this browser's <code>localStorage</code> in clear text, so the form is ready next time. Anyone who can use this browser profile can read them. Use a dedicated broker account, keep the broker on your LAN, and choose <strong>Clear saved settings</strong> on a shared computer. The token is never put in the URL or in the event log.
+        </p>
+
+        <div class="form-actions">
+          <button id="connect-button" class="button button--primary" type="submit">Connect</button>
+          <button id="disconnect-button" class="button" type="button" disabled>Disconnect</button>
+          <button id="clear-settings-button" class="button button--ghost clear-action" type="button">Clear saved settings</button>
+        </div>
+        <p id="connection-message" class="connection-message" role="status" aria-live="polite">Not connected. Enter the broker details, then choose Connect.</p>
+      </form>
+    </section>
+
+    <section id="global-banner" class="global-banner" data-variant="info" role="status" aria-live="polite" hidden>
+      <span class="global-banner__mark" aria-hidden="true">i</span>
+      <div>
+        <h2 id="global-banner-title">Not connected</h2>
+        <p id="global-banner-text">Open Connection settings to connect to your MQTT broker.</p>
+      </div>
+    </section>
+
+    <section id="demo-notice" class="demo-notice" hidden>
+      <strong>Demo mode.</strong> Every value on this page is fake and no broker is contacted. The buttons simulate the console state transitions so the layout and the confirmation flow can be reviewed safely. Nothing is saved except local display names.
+    </section>
+
+    <section id="extra-banner" class="request-banner card" aria-labelledby="extra-title" hidden>
+      <div class="request-copy">
+        <p class="eyebrow">Extra time request</p>
+        <h2 id="extra-title"><span id="extra-nickname">A user</span> wants more play time</h2>
+        <p class="request-meta">
+          <span>UID <strong id="extra-uid">—</strong></span>
+          <span>Pending <strong id="extra-pending">—</strong> min</span>
+          <span><strong id="extra-remaining">—</strong> min left today</span>
+        </p>
+        <p id="extra-status" class="card-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="request-actions">
+        <div class="button-row">
+          <button class="button button--primary" type="button" data-command data-extra-bonus="15">+15 min</button>
+          <button class="button button--primary" type="button" data-command data-extra-bonus="30">+30 min</button>
+          <button class="button button--primary" type="button" data-command data-extra-bonus="60">+60 min</button>
+        </div>
+        <button id="extra-dismiss" class="button button--danger" type="button" data-command>Dismiss request</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="users-title">
+      <div class="section-heading">
+        <h2 id="users-title">Console users</h2>
+        <p id="users-hint" class="section-hint">Connect to discover the users published by the console.</p>
+      </div>
+      <div id="user-cards" class="user-grid"></div>
+    </section>
+
+    <section class="log-card card" aria-labelledby="log-title">
+      <div class="log-head">
+        <h2 id="log-title">Event log</h2>
+        <button id="clear-log" class="button button--ghost button--small" type="button">Clear log</button>
+      </div>
+      <ol id="event-log" class="event-log"></ol>
+    </section>
+
+  </main>
+
+  <footer class="app-footer">
+    <p>Static page, no backend. MQTT messages travel directly between this browser and your broker. Closing the tab stops updates. <span id="app-version">Dashboard 1.0.0 · MQTT.js 5.16.1</span> · <a href="vendor/mqtt.LICENSE" target="_blank" rel="noopener">MQTT.js license</a>.</p>
+    <p>Not affiliated with Nintendo. Use only on a trusted LAN with a dedicated broker account.</p>
+  </footer>
+</div>
+
+<dialog id="alias-dialog" aria-labelledby="alias-title">
+  <form id="alias-form">
+    <h2 id="alias-title">Local display name</h2>
+    <p>This name is stored only in this browser for UID <strong id="alias-uid">—</strong>. It is never sent to the console or the broker.</p>
+    <div class="field">
+      <label for="alias-input">Display name</label>
+      <input id="alias-input" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="For example: Luis">
+    </div>
+    <div class="dialog-actions">
+      <button id="alias-reset" class="button button--ghost" type="button">Remove local name</button>
+      <button id="alias-cancel" class="button" type="button">Cancel</button>
+      <button class="button button--primary" type="submit">Save name</button>
+    </div>
+  </form>
+</dialog>
+
+<template id="user-card-template">
+  <article class="user-card card">
+    <div class="user-head">
+      <div class="user-identity">
+        <h3 data-role="title">User</h3>
+        <p class="user-meta"><span data-role="uid">UID —</span><span class="meta-extra" data-role="origin"></span></p>
+      </div>
+      <button class="button button--ghost button--small" type="button" data-action="alias">Local name</button>
+    </div>
+
+    <dl class="metrics">
+      <div class="metric">
+        <dt>Used today</dt>
+        <dd><span class="metric-value" data-role="used">—</span><span class="unit">min</span></dd>
+      </div>
+      <div class="metric">
+        <dt>Remaining</dt>
+        <dd><span class="metric-value" data-role="remaining">—</span><span class="unit">min</span></dd>
+      </div>
+      <div class="metric">
+        <dt>Bonus today</dt>
+        <dd><span class="metric-value" data-role="bonus">—</span><span class="unit">min</span></dd>
+      </div>
+    </dl>
+
+    <div class="meter-wrap">
+      <progress class="meter" data-role="meter" max="100" value="0" aria-label="Play time used today"></progress>
+      <p class="meter-text" data-role="meter-text">Waiting for the console state…</p>
+    </div>
+
+    <div class="field">
+      <span class="field-label"><label data-role="limit-label">Daily limit <output data-role="limit-output">—</output></label></span>
+      <input type="range" min="0" max="1440" step="5" value="0" data-action="limit" data-command aria-label="Daily limit in minutes">
+      <p class="field-help">0 to 1440 minutes. 0 blocks play. The value is sent when the slider is released.</p>
+    </div>
+
+    <div class="time-grid">
+      <div class="field">
+        <span class="field-label"><label data-role="start-label">Play from</label></span>
+        <input type="time" step="1" data-action="start" data-command aria-label="Earliest play time, HH:MM:SS">
+        <p class="field-help">00:00:00 = not set. The console stores minutes, so seconds are discarded.</p>
+      </div>
+      <div class="field">
+        <span class="field-label"><label data-role="bedtime-label">Bed time</label></span>
+        <input type="time" step="1" data-action="bedtime" data-command aria-label="Bed time, HH:MM:SS">
+        <p class="field-help">00:00:00 = not set. The console stores minutes, so seconds are discarded.</p>
+      </div>
+    </div>
+
+    <div class="field" role="group" aria-label="Add extra minutes">
+      <span class="field-label"><span>Add extra minutes</span></span>
+      <div class="button-row">
+        <button class="button" type="button" data-action="bonus" data-value="15" data-command>+15 min</button>
+        <button class="button" type="button" data-action="bonus" data-value="30" data-command>+30 min</button>
+        <button class="button" type="button" data-action="bonus" data-value="60" data-command>+60 min</button>
+      </div>
+    </div>
+
+    <p class="card-status" data-role="status" role="status" aria-live="polite"></p>
+  </article>
+</template>
+
+<script src="vendor/mqtt.min.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  const DASHBOARD_VERSION = '1.0.0';
+  const MQTT_JS_VERSION = '5.16.1';
+  const SETTINGS_KEY = 'pctrlDashboard.settings.v1';
+  const ALIASES_KEY = 'pctrlDashboard.aliases.v1';
+  const CONFIRM_TIMEOUT_MS = 3000;
+  const MAX_LOG_ENTRIES = 300;
+  const USER_FIELDS = ['used', 'remaining', 'bonus', 'limit', 'bedtime', 'start'];
+  const EXTRA_PENDING_UID = '__extra__';
+  const DEFAULT_SETTINGS = Object.freeze({
+    host: '',
+    port: 9001,
+    tls: false,
+    path: '/mqtt',
+    username: '',
+    password: '',
+    baseTopic: 'pctrl',
+    token: ''
+  });
+  const TOKEN_PATTERN = /^[A-Za-z0-9._-]{16,128}$/;
+  const PUBLIC_TOKENS = new Set(['change-this-token-0123456789', 'a-long-random-token']);
+  const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+  const UID_PATTERN = /^[A-Za-z0-9:_-]{1,80}$/;
+  const BONUS_VALUES = new Set([15, 30, 60]);
+  const CHART_FIELDS = new Set(['used', 'remaining', 'bonus', 'limit']);
+
+  const byId = (id) => document.getElementById(id);
+  const els = {
+    connectionPanel: byId('connection-panel'),
+    connectionToggle: byId('connection-toggle'),
+    connectionForm: byId('connection-form'),
+    host: byId('broker-host'),
+    port: byId('broker-port'),
+    tls: byId('ws-tls'),
+    path: byId('ws-path'),
+    username: byId('broker-username'),
+    password: byId('broker-password'),
+    baseTopic: byId('base-topic'),
+    token: byId('bridge-token'),
+    tokenHint: byId('token-hint'),
+    connectButton: byId('connect-button'),
+    disconnectButton: byId('disconnect-button'),
+    clearSettingsButton: byId('clear-settings-button'),
+    connectionMessage: byId('connection-message'),
+    demoButton: byId('demo-button'),
+    demoBadge: byId('demo-badge'),
+    demoNotice: byId('demo-notice'),
+    globalBanner: byId('global-banner'),
+    globalBannerTitle: byId('global-banner-title'),
+    globalBannerText: byId('global-banner-text'),
+    brokerPill: byId('broker-pill'),
+    availabilityPill: byId('availability-pill'),
+    enabledPill: byId('enabled-pill'),
+    versionValue: byId('version-value'),
+    currentUserValue: byId('current-user-value'),
+    runningGameValue: byId('running-game-value'),
+    extraBanner: byId('extra-banner'),
+    extraNickname: byId('extra-nickname'),
+    extraUid: byId('extra-uid'),
+    extraPending: byId('extra-pending'),
+    extraRemaining: byId('extra-remaining'),
+    extraStatus: byId('extra-status'),
+    extraDismiss: byId('extra-dismiss'),
+    extraBonusButtons: Array.from(document.querySelectorAll('[data-extra-bonus]')),
+    userCards: byId('user-cards'),
+    usersHint: byId('users-hint'),
+    userCardTemplate: byId('user-card-template'),
+    eventLog: byId('event-log'),
+    clearLog: byId('clear-log'),
+    aliasDialog: byId('alias-dialog'),
+    aliasForm: byId('alias-form'),
+    aliasUid: byId('alias-uid'),
+    aliasInput: byId('alias-input'),
+    aliasCancel: byId('alias-cancel'),
+    aliasReset: byId('alias-reset'),
+    appVersion: byId('app-version')
+  };
+
+  const state = {
+    client: null,
+    brokerStatus: 'disconnected',
+    availability: 'unknown',
+    demo: false,
+    baseTopic: DEFAULT_SETTINGS.baseTopic,
+    token: '',
+    version: null,
+    enabled: null,
+    remoteManagement: null,
+    currentUser: null,
+    runningGame: null,
+    users: new Map(),
+    nicknames: new Map(),
+    aliases: {},
+    extra: {
+      pending: false,
+      uid: '',
+      nickname: '',
+      pendingMinutes: null,
+      remainingMinutes: null
+    },
+    pending: new Map(),
+    demoTimeouts: new Set(),
+    aliasTargetUid: null,
+    everConnected: false,
+    reconnectAttempts: 0,
+    lastErrorMessage: '',
+    lastErrorKey: '',
+    lastErrorAt: 0,
+    lastStateLogKey: '',
+    lastStateLogAt: 0
+  };
+
+  const timeFormatter = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
+
+  let userCardSequence = 0;
+
+  function init() {
+    els.appVersion.textContent = `Dashboard ${DASHBOARD_VERSION} · MQTT.js ${MQTT_JS_VERSION}`;
+    state.aliases = loadAliases();
+
+    const saved = loadSettings();
+    fillForm(saved || DEFAULT_SETTINGS);
+    bindEvents();
+    updateTokenHint();
+    renderAll();
+    setPanelOpen(true);
+
+    if (saved) {
+      setConnectionMessage('Saved settings loaded from this browser. The broker password and bridge token are stored in clear text.', 'info');
+    } else {
+      setConnectionMessage('Not connected. Enter the broker details, then choose Connect.', 'info');
+    }
+
+    logEvent('Dashboard ready. No connection has been made yet.', 'info');
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === '1') {
+      startDemo();
+    }
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Settings and connection form                                             */
+  /* ----------------------------------------------------------------------- */
+
+  function normalizeSettings(input) {
+    const port = Number(input.port);
+    return {
+      host: typeof input.host === 'string' ? input.host.trim() : '',
+      port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : DEFAULT_SETTINGS.port,
+      tls: input.tls === true,
+      path: normalizePath(typeof input.path === 'string' ? input.path : DEFAULT_SETTINGS.path),
+      username: typeof input.username === 'string' ? input.username : '',
+      password: typeof input.password === 'string' ? input.password : '',
+      baseTopic: normalizeBaseTopic(typeof input.baseTopic === 'string' ? input.baseTopic : DEFAULT_SETTINGS.baseTopic),
+      token: typeof input.token === 'string' ? input.token.trim() : ''
+    };
+  }
+
+  function loadSettings() {
+    try {
+      const raw = window.localStorage.getItem(SETTINGS_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return normalizeSettings(parsed);
+    } catch (error) {
+      logEvent('Saved settings could not be read from this browser.', 'warning');
+      return null;
+    }
+  }
+
+  function saveSettings(settings) {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      logEvent('Could not save settings: browser storage is unavailable.', 'warning');
+    }
+  }
+
+  function loadAliases() {
+    try {
+      const raw = window.localStorage.getItem(ALIASES_KEY);
+      if (!raw) {
+        return {};
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const aliases = {};
+      for (const [uid, value] of Object.entries(parsed)) {
+        if (typeof value === 'string' && value.trim()) {
+          aliases[uid] = clip(value.trim(), 40);
+        }
+      }
+      return aliases;
+    } catch (error) {
+      logEvent('Saved local names could not be read from this browser.', 'warning');
+      return {};
+    }
+  }
+
+  function saveAliases() {
+    try {
+      window.localStorage.setItem(ALIASES_KEY, JSON.stringify(state.aliases));
+    } catch (error) {
+      logEvent('Could not save the local name: browser storage is unavailable.', 'warning');
+    }
+  }
+
+  function fillForm(settings) {
+    els.host.value = settings.host;
+    els.port.value = String(settings.port);
+    els.tls.checked = settings.tls;
+    els.path.value = settings.path;
+    els.username.value = settings.username;
+    els.password.value = settings.password;
+    els.baseTopic.value = settings.baseTopic;
+    els.token.value = settings.token;
+  }
+
+  function buildSettingsFromForm() {
+    const errors = [];
+    let host = els.host.value.trim();
+    let port = Number(els.port.value);
+    let tls = els.tls.checked;
+    let path = normalizePath(els.path.value);
+    const baseTopic = normalizeBaseTopic(els.baseTopic.value);
+    const username = els.username.value;
+    const password = els.password.value;
+    const token = els.token.value.trim();
+
+    clearFieldErrors();
+
+    if (!host) {
+      errors.push({ field: els.host, message: 'Enter the broker host name or IP address.' });
+    } else if (/^[a-z]+:\/\//i.test(host)) {
+      errors.push({ field: els.host, message: 'Enter only the host name or IP, without ws:// or wss://. Use the TLS checkbox instead.' });
+    } else if (/[\s/#?@]/.test(host)) {
+      errors.push({ field: els.host, message: 'The broker host cannot contain spaces, a path, a query or credentials.' });
+    }
+
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      errors.push({ field: els.port, message: 'The WebSocket port must be a whole number between 1 and 65535.' });
+    }
+
+    if (!baseTopic) {
+      errors.push({ field: els.baseTopic, message: 'The base topic is required.' });
+    } else if (!/^[^\s+#]+$/.test(baseTopic)) {
+      errors.push({ field: els.baseTopic, message: 'The base topic cannot contain spaces or the MQTT wildcards + and #.' });
+    }
+
+    if (!path) {
+      path = DEFAULT_SETTINGS.path;
+    }
+    if (!path.startsWith('/') || /[\s#?]/.test(path)) {
+      errors.push({ field: els.path, message: 'The WebSocket path must start with / and contain no spaces or query.' });
+    }
+
+    if (password && !username) {
+      errors.push({ field: els.username, message: 'Enter a broker username when a password is set.' });
+    }
+
+    if (errors.length > 0) {
+      for (const error of errors) {
+        error.field.setAttribute('aria-invalid', 'true');
+      }
+      errors[0].field.focus();
+      setConnectionMessage(errors[0].message, 'error');
+      setPanelOpen(true);
+      return { errors };
+    }
+
+    let urlHost = host;
+    if (host.includes(':') && !host.startsWith('[')) {
+      urlHost = `[${host}]`;
+    }
+
+    return {
+      errors: [],
+      urlHost,
+      settings: {
+        host,
+        port,
+        tls,
+        path,
+        username,
+        password,
+        baseTopic,
+        token
+      }
+    };
+  }
+
+  function clearFieldErrors() {
+    for (const input of [els.host, els.port, els.path, els.baseTopic, els.username]) {
+      input.removeAttribute('aria-invalid');
+    }
+  }
+
+  function normalizeBaseTopic(value) {
+    return String(value || '').trim();
+  }
+
+  function normalizePath(value) {
+    const text = String(value || '').trim();
+    if (!text) {
+      return DEFAULT_SETTINGS.path;
+    }
+    return text.startsWith('/') ? text : `/${text}`;
+  }
+
+  function tokenLooksValid(token) {
+    return TOKEN_PATTERN.test(token) && !PUBLIC_TOKENS.has(token);
+  }
+
+  function updateTokenHint() {
+    const token = els.token.value.trim();
+    if (!token) {
+      els.tokenHint.textContent = 'Without a token the dashboard is read-only.';
+      els.tokenHint.classList.remove('field-help--warn', 'field-help--ok');
+      return;
+    }
+    if (!tokenLooksValid(token)) {
+      els.tokenHint.textContent = 'The bridge expects 16 to 128 characters from A-Z a-z 0-9 . _ - and rejects the public examples. Commands stay disabled until this is fixed.';
+      els.tokenHint.classList.add('field-help--warn');
+      els.tokenHint.classList.remove('field-help--ok');
+      return;
+    }
+    els.tokenHint.textContent = 'Token format looks valid. Commands need Remote settings enabled on the console.';
+    els.tokenHint.classList.add('field-help--ok');
+    els.tokenHint.classList.remove('field-help--warn');
+  }
+
+  function setPanelOpen(open) {
+    els.connectionPanel.hidden = !open;
+    els.connectionToggle.setAttribute('aria-expanded', String(open));
+    els.connectionToggle.textContent = open ? 'Hide settings' : 'Settings';
+    els.connectionToggle.setAttribute('aria-label', open ? 'Hide connection settings' : 'Show connection settings');
+  }
+
+  function setConnectionMessage(text, kind) {
+    els.connectionMessage.textContent = text;
+    els.connectionMessage.dataset.state = kind || 'info';
+  }
+
+  function connectFromForm() {
+    if (state.demo) {
+      leaveDemo({ silent: true, openPanel: false });
+    }
+
+    const result = buildSettingsFromForm();
+    if (result.errors.length > 0) {
+      return;
+    }
+
+    updateTokenHint();
+    saveSettings(result.settings);
+    startConnection(result.settings, result.urlHost);
+  }
+
+  function startConnection(settings, urlHost) {
+    stopClient({ silent: true });
+    cancelAllPending();
+    resetDashboardData();
+    state.baseTopic = settings.baseTopic;
+    state.token = settings.token;
+    state.reconnectAttempts = 0;
+    state.lastErrorMessage = '';
+    state.everConnected = false;
+    state.brokerStatus = 'connecting';
+
+    if (!window.mqtt || typeof window.mqtt.connect !== 'function') {
+      state.brokerStatus = 'disconnected';
+      setConnectionMessage('MQTT.js could not be loaded. Make sure tools/vendor/mqtt.min.js exists next to this page.', 'error');
+      logEvent('MQTT.js is missing; check the vendored file.', 'error');
+      renderAll();
+      return;
+    }
+
+    const scheme = settings.tls ? 'wss' : 'ws';
+    const path = settings.path || DEFAULT_SETTINGS.path;
+    const url = `${scheme}://${urlHost}:${settings.port}${path}`;
+    const options = {
+      clientId: makeClientId(),
+      clean: true,
+      reconnectPeriod: 4000,
+      connectTimeout: 8000,
+      keepalive: 30,
+      protocolVersion: 4,
+      resubscribe: false,
+      queueQoSZero: false
+    };
+    if (settings.username) {
+      options.username = settings.username;
+    }
+    if (settings.password) {
+      options.password = settings.password;
+    }
+
+    setConnectionMessage(`Connecting to ${scheme}://${settings.host}:${settings.port}${path} ...`, 'info');
+    renderHeader();
+    renderGlobalBanner();
+
+    let client;
+    try {
+      client = window.mqtt.connect(url, options);
+    } catch (error) {
+      state.brokerStatus = 'disconnected';
+      const message = describeMqttError(error);
+      setConnectionMessage(message, 'error');
+      logEvent(message, 'error');
+      renderAll();
+      return;
+    }
+
+    state.client = client;
+    attachClientHandlers(client);
+    renderHeader();
+  }
+
+  function makeClientId() {
+    const bytes = new Uint8Array(6);
+    try {
+      window.crypto.getRandomValues(bytes);
+    } catch (error) {
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    const suffix = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+    return `pctrl-dash-${suffix}`;
+  }
+
+  function attachClientHandlers(client) {
+    client.on('connect', () => {
+      if (state.client !== client) {
+        return;
+      }
+      state.brokerStatus = 'connected';
+      state.availability = 'unknown';
+      state.reconnectAttempts = 0;
+      state.lastErrorMessage = '';
+      state.everConnected = true;
+      setConnectionMessage('Connected to the broker. Waiting for the console availability and state...', 'success');
+      logEvent('Connected to the broker.', 'success');
+      setPanelOpen(false);
+      subscribeAll(client);
+      renderAll();
+    });
+
+    client.on('reconnect', () => {
+      if (state.client !== client) {
+        return;
+      }
+      state.brokerStatus = 'reconnecting';
+      state.reconnectAttempts += 1;
+      state.availability = 'unknown';
+      const last = state.lastErrorMessage ? ` Last error: ${state.lastErrorMessage}` : '';
+      if (state.everConnected) {
+        setConnectionMessage(`Reconnecting to the broker (attempt ${state.reconnectAttempts})...${last}`, 'warning');
+      } else {
+        setConnectionMessage(`Cannot reach the broker yet (attempt ${state.reconnectAttempts}). Check the host, port, TLS setting and WebSocket listener. Retrying every 4 seconds.${last}`, 'error');
+        if (state.reconnectAttempts === 1) {
+          logEventThrottled('Could not reach the broker. Check the host, port, TLS setting and WebSocket listener.', 'error');
+        }
+      }
+      failAllPending('The broker connection was interrupted before the console confirmed the command.');
+      renderAll();
+    });
+
+    client.on('close', () => {
+      if (state.client !== client) {
+        return;
+      }
+      const wasConnected = state.brokerStatus === 'connected';
+      const wasConnecting = state.brokerStatus === 'connecting';
+      state.brokerStatus = 'reconnecting';
+      state.availability = 'unknown';
+      failAllPending('The broker connection closed before the console confirmed the command.');
+
+      if (wasConnecting) {
+        let message = state.lastErrorMessage;
+        if (!message) {
+          message = 'Could not reach the broker. Check the host, the port (9001 by default), the TLS setting and that the broker has a WebSocket listener.';
+          state.lastErrorMessage = message;
+          logEventThrottled(message, 'error');
+        }
+        setConnectionMessage(`${message} Retrying every 4 seconds.`, 'error');
+      } else if (wasConnected) {
+        const last = state.lastErrorMessage ? ` Last error: ${state.lastErrorMessage}` : '';
+        setConnectionMessage(`Broker connection lost.${last} Retrying every 4 seconds.`, state.lastErrorMessage ? 'error' : 'warning');
+        logEvent('Broker connection lost. Retrying every 4 seconds.', 'warning');
+      }
+      renderAll();
+    });
+
+    client.on('offline', () => {
+      if (state.client !== client) {
+        return;
+      }
+      state.brokerStatus = 'reconnecting';
+      state.availability = 'unknown';
+      failAllPending('The broker connection went offline before the console confirmed the command.');
+      renderAll();
+    });
+
+    client.on('error', (error) => {
+      if (state.client !== client) {
+        return;
+      }
+      const message = describeMqttError(error);
+      state.lastErrorMessage = message;
+      state.brokerStatus = 'reconnecting';
+      state.availability = 'unknown';
+      failAllPending('The broker connection reported an error before the console confirmed the command.');
+      setConnectionMessage(message, 'error');
+      logEventThrottled(message, 'error');
+      renderAll();
+    });
+
+    client.on('message', (topic, payload) => {
+      if (state.client !== client) {
+        return;
+      }
+      handleMessage(topic, payload);
+    });
+  }
+
+  function subscribeAll(client) {
+    const base = state.baseTopic;
+    const topics = [`${base}/availability`, `${base}/state/#`];
+    client.subscribe(topics, { qos: 0 }, (error, granted) => {
+      if (state.client !== client) {
+        return;
+      }
+      if (error) {
+        const message = `Connected, but the subscription failed: ${describeMqttError(error)}`;
+        setConnectionMessage(message, 'error');
+        setPanelOpen(true);
+        logEvent(message, 'error');
+        return;
+      }
+      const failed = Array.isArray(granted) ? granted.filter((entry) => entry && entry.qos === 128) : [];
+      if (failed.length > 0) {
+        const message = `The broker refused the subscription to ${failed.map((entry) => entry.topic).join(', ')}.`;
+        setConnectionMessage(message, 'error');
+        setPanelOpen(true);
+        logEvent(message, 'error');
+        return;
+      }
+      logEvent(`Subscribed to ${base}/availability and ${base}/state/# at QoS 0.`, 'info');
+    });
+  }
+
+  function stopClient({ silent = false } = {}) {
+    const client = state.client;
+    state.client = null;
+    if (client) {
+      try {
+        client.removeAllListeners();
+        client.end(true);
+      } catch (error) {
+        /* The socket is already gone. */
+      }
+    }
+    state.brokerStatus = 'disconnected';
+    state.availability = 'unknown';
+    state.everConnected = false;
+    if (!silent) {
+      logEvent('Disconnected from the broker.', 'info');
+    }
+  }
+
+  function manualDisconnect() {
+    if (state.demo) {
+      leaveDemo();
+      return;
+    }
+    if (!state.client && state.brokerStatus === 'disconnected') {
+      setConnectionMessage('Not connected.', 'info');
+      return;
+    }
+    stopClient();
+    cancelAllPending();
+    resetDashboardData();
+    setConnectionMessage('Disconnected from the broker.', 'info');
+    setPanelOpen(true);
+    renderAll();
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* MQTT messages and state                                                  */
+  /* ----------------------------------------------------------------------- */
+
+  function decodePayload(payload) {
+    if (typeof payload === 'string') {
+      return payload;
+    }
+    try {
+      return new TextDecoder('utf-8').decode(payload);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function handleMessage(topic, payload) {
+    const base = state.baseTopic;
+    const raw = decodePayload(payload);
+    const text = raw.trim();
+
+    if (topic === `${base}/availability`) {
+      const value = text.toLowerCase();
+      if (value === 'online' || value === 'offline') {
+        setAvailability(value);
+      }
+      return;
+    }
+
+    const statePrefix = `${base}/state/`;
+    if (!topic.startsWith(statePrefix)) {
+      return;
+    }
+    const rest = topic.slice(statePrefix.length);
+
+    if (rest === 'extra_time_request') {
+      setExtraRequestPending(text.toUpperCase() === 'ON');
+      return;
+    }
+    if (rest === 'extra_time_request/attributes') {
+      applyExtraAttributes(text);
+      return;
+    }
+    if (rest === 'enabled') {
+      const value = text.toUpperCase();
+      state.enabled = value === 'ON' ? true : value === 'OFF' ? false : null;
+      renderHeader();
+      return;
+    }
+    if (rest === 'remote_management') {
+      const value = text.toUpperCase();
+      state.remoteManagement = value === 'ON' ? true : value === 'OFF' ? false : null;
+      refreshCommandAvailability();
+      return;
+    }
+    if (rest === 'version') {
+      state.version = text ? clip(text, 40) : null;
+      renderHeader();
+      return;
+    }
+    if (rest === 'current_user') {
+      state.currentUser = !text || text.toLowerCase() === 'none' ? '' : clip(text, 120);
+      renderHeader();
+      return;
+    }
+    if (rest === 'running_game') {
+      state.runningGame = !text || text.toLowerCase() === 'none' ? '' : clip(text, 160);
+      renderHeader();
+      return;
+    }
+
+    const match = /^(.+)\/(used|remaining|bonus|limit|bedtime|start)$/.exec(rest);
+    if (!match) {
+      return;
+    }
+    applyUserState(match[1], match[2], text);
+  }
+
+  function setAvailability(value) {
+    const previous = state.availability;
+    state.availability = value;
+    if (value !== previous) {
+      if (value === 'online') {
+        logEvent('Console availability: online.', 'success');
+      } else if (value === 'offline') {
+        logEvent('Console availability: offline (asleep or bridge stopped).', 'warning');
+      }
+    }
+    if (value !== 'online') {
+      failAllPending('The console is no longer available; the command was not confirmed.');
+    }
+    renderHeader();
+    renderGlobalBanner();
+    updateUsersHint();
+    refreshCommandAvailability();
+  }
+
+  function applyUserState(uid, field, text) {
+    if (!uid) {
+      return;
+    }
+
+    if (text === '') {
+      const existing = state.users.get(uid);
+      if (!existing) {
+        return;
+      }
+      existing.data[field] = null;
+      renderUser(existing);
+      if (USER_FIELDS.every((name) => existing.data[name] === null)) {
+        removeUser(uid);
+      }
+      return;
+    }
+
+    let value;
+    if (CHART_FIELDS.has(field)) {
+      value = parseNonNegativeInteger(text);
+      if (value === null || (field === 'limit' && value > 1440)) {
+        logStateIssue(uid, field, text);
+        return;
+      }
+    } else {
+      value = normalizeTime(text);
+      if (!value) {
+        logStateIssue(uid, field, text);
+        return;
+      }
+    }
+
+    const user = ensureUser(uid);
+    user.data[field] = value;
+    handlePendingFieldUpdate(user, field, value);
+    renderUser(user);
+    updateUsersHint();
+  }
+
+  function parseNonNegativeInteger(text) {
+    if (!/^\d+$/.test(text)) {
+      return null;
+    }
+    const value = Number(text);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+
+  function normalizeTime(text) {
+    const match = TIME_PATTERN.exec(text);
+    if (!match) {
+      return null;
+    }
+    return `${match[1]}:${match[2]}:${match[3] || '00'}`;
+  }
+
+  function logStateIssue(uid, field, value) {
+    const key = `${uid}/${field}/${value}`;
+    const now = Date.now();
+    if (state.lastStateLogKey === key && now - state.lastStateLogAt < 10000) {
+      return;
+    }
+    state.lastStateLogKey = key;
+    state.lastStateLogAt = now;
+    logEvent(`Ignored an invalid ${field} value for user ${clip(uid, 80)}.`, 'warning');
+  }
+
+  function removeUser(uid) {
+    const user = state.users.get(uid);
+    if (!user) {
+      return;
+    }
+    for (const pending of Array.from(state.pending.values())) {
+      if (pending.uid === uid) {
+        cancelPending(pending, { silent: true });
+      }
+    }
+    user.el.remove();
+    state.users.delete(uid);
+    updateUsersHint();
+    logEvent(`User ${clip(uid, 80)} disappeared from the console state.`, 'info');
+  }
+
+  function ensureUser(uid) {
+    const existing = state.users.get(uid);
+    if (existing) {
+      return existing;
+    }
+
+    const fragment = els.userCardTemplate.content.cloneNode(true);
+    const card = fragment.querySelector('.user-card');
+    const q = (selector) => card.querySelector(selector);
+    const user = {
+      uid,
+      el: card,
+      data: {
+        used: null,
+        remaining: null,
+        bonus: null,
+        limit: null,
+        bedtime: null,
+        start: null
+      },
+      limitDragging: false,
+      els: {
+        title: q('[data-role="title"]'),
+        uid: q('[data-role="uid"]'),
+        origin: q('[data-role="origin"]'),
+        alias: q('[data-action="alias"]'),
+        used: q('[data-role="used"]'),
+        remaining: q('[data-role="remaining"]'),
+        bonus: q('[data-role="bonus"]'),
+        meter: q('[data-role="meter"]'),
+        meterText: q('[data-role="meter-text"]'),
+        limit: q('[data-action="limit"]'),
+        limitOutput: q('[data-role="limit-output"]'),
+        start: q('[data-action="start"]'),
+        bedtime: q('[data-action="bedtime"]'),
+        bonusButtons: Array.from(card.querySelectorAll('[data-action="bonus"]')),
+        status: q('[data-role="status"]')
+      }
+    };
+
+    user.els.alias.addEventListener('click', () => openAliasDialog(user.uid));
+    user.els.limit.addEventListener('input', () => {
+      user.limitDragging = true;
+      user.els.limitOutput.textContent = `${user.els.limit.value} min`;
+    });
+    user.els.limit.addEventListener('change', () => {
+      user.limitDragging = false;
+      sendLimit(user, Number(user.els.limit.value));
+    });
+    user.els.start.addEventListener('change', () => {
+      sendTime(user, 'start', user.els.start.value);
+    });
+    user.els.bedtime.addEventListener('change', () => {
+      sendTime(user, 'bedtime', user.els.bedtime.value);
+    });
+    for (const button of user.els.bonusButtons) {
+      button.addEventListener('click', () => {
+        sendBonus(user.uid, Number(button.dataset.value), 'card');
+      });
+    }
+
+    const cardSequence = ++userCardSequence;
+    for (const field of ['limit', 'start', 'bedtime']) {
+      const input = user.els[field];
+      input.id = `pctrl-user-${cardSequence}-${field}`;
+      const label = q(`[data-role="${field}-label"]`);
+      if (label) {
+        label.htmlFor = input.id;
+      }
+    }
+
+    els.userCards.append(fragment);
+    state.users.set(uid, user);
+    if (!state.demo) {
+      logEvent(`Discovered console user ${clip(uid, 80)}.`, 'info');
+    }
+    renderUser(user);
+    updateUsersHint();
+    return user;
+  }
+
+  function updateUsersHint() {
+    if (state.users.size > 0) {
+      els.usersHint.hidden = true;
+      return;
+    }
+    els.usersHint.hidden = false;
+    if (state.demo) {
+      els.usersHint.textContent = 'The demo user is being loaded.';
+    } else if (state.brokerStatus === 'connected' && state.availability === 'online') {
+      els.usersHint.textContent = 'No users discovered yet. The console publishes one set of state topics per user.';
+    } else if (state.brokerStatus === 'connected' && state.availability === 'offline') {
+      els.usersHint.textContent = 'The console is offline. Wake it to load the users.';
+    } else if (state.brokerStatus === 'connected') {
+      els.usersHint.textContent = 'Connected to the broker. Waiting for the console to publish its users.';
+    } else {
+      els.usersHint.textContent = 'Connect to the broker and wake the console to discover users.';
+    }
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Extra time request                                                       */
+  /* ----------------------------------------------------------------------- */
+
+  function setExtraRequestPending(pending) {
+    const wasPending = state.extra.pending;
+    state.extra.pending = pending;
+
+    if (pending) {
+      if (!wasPending) {
+        clearExtraStatus();
+        logEvent('Extra-time request received.', 'info');
+      }
+    } else {
+      if (wasPending) {
+        logEvent('Extra-time request cleared.', 'info');
+      }
+      confirmPending(getPending(EXTRA_PENDING_UID, 'extra_time_request'), 'Confirmed by the console: the request was dismissed.');
+      state.extra.uid = '';
+      state.extra.nickname = '';
+      state.extra.pendingMinutes = null;
+      state.extra.remainingMinutes = null;
+      clearExtraStatus();
+    }
+    renderExtra();
+  }
+
+  function applyExtraAttributes(text) {
+    if (!text) {
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      logEvent('Could not parse the extra-time request attributes.', 'warning');
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      logEvent('Ignored invalid extra-time request attributes.', 'warning');
+      return;
+    }
+
+    const uid = typeof parsed.uid === 'string' ? parsed.uid.trim() : '';
+    const nickname = typeof parsed.nickname === 'string' ? clip(parsed.nickname.trim(), 60) : '';
+    const pendingMinutes = toIntegerOrNull(parsed.pending_minutes);
+    const remainingMinutes = toIntegerOrNull(parsed.remaining_minutes);
+
+    state.extra.uid = uid;
+    state.extra.nickname = nickname;
+    state.extra.pendingMinutes = pendingMinutes;
+    state.extra.remainingMinutes = remainingMinutes;
+
+    if (uid && nickname) {
+      state.nicknames.set(uidKey(uid), nickname);
+      for (const user of state.users.values()) {
+        renderUser(user);
+      }
+    }
+    renderExtra();
+  }
+
+  function toIntegerOrNull(value) {
+    if (typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && /^\d+$/.test(value)) {
+      const parsed = Number(value);
+      return Number.isSafeInteger(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  function renderExtra() {
+    if (!state.extra.pending) {
+      els.extraBanner.hidden = true;
+      return;
+    }
+
+    els.extraBanner.hidden = false;
+    const nickname = state.extra.nickname || state.nicknames.get(uidKey(state.extra.uid)) || '';
+    const displayName = nickname || state.extra.uid || 'A user';
+    els.extraNickname.textContent = displayName;
+    els.extraUid.textContent = state.extra.uid || 'unknown';
+    els.extraPending.textContent = state.extra.pendingMinutes === null ? '—' : String(state.extra.pendingMinutes);
+    els.extraRemaining.textContent = state.extra.remainingMinutes === null ? '—' : String(state.extra.remainingMinutes);
+
+    for (const button of els.extraBonusButtons) {
+      button.setAttribute('aria-label', `Grant ${button.dataset.extraBonus} extra minutes to ${displayName}`);
+    }
+    updateExtraControlState();
+  }
+
+  function clearExtraStatus() {
+    els.extraStatus.textContent = '';
+    delete els.extraStatus.dataset.kind;
+  }
+
+  function updateExtraControlState() {
+    const send = canSendCommands();
+    const safeUid = UID_PATTERN.test(state.extra.uid);
+    const bonusPending = safeUid && hasPending(state.extra.uid, 'bonus');
+    const dismissPending = hasPending(EXTRA_PENDING_UID, 'extra_time_request');
+    for (const button of els.extraBonusButtons) {
+      button.disabled = !send || !safeUid || bonusPending || dismissPending;
+    }
+    els.extraDismiss.disabled = !send || dismissPending || bonusPending;
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Rendering                                                                */
+  /* ----------------------------------------------------------------------- */
+
+  function renderAll() {
+    renderHeader();
+    renderGlobalBanner();
+    updateUsersHint();
+    for (const user of state.users.values()) {
+      renderUser(user);
+    }
+    renderExtra();
+    refreshCommandAvailability();
+  }
+
+  function renderHeader() {
+    const demo = state.demo;
+    const brokerView = demo ? ['Demo', 'pill--demo'] : brokerStatusView();
+    setPill(els.brokerPill, brokerView[0], brokerView[1]);
+
+    if (demo) {
+      setPill(els.availabilityPill, 'Online (demo)', 'pill--demo');
+    } else if (state.availability === 'online') {
+      setPill(els.availabilityPill, 'Online', 'pill--online');
+    } else if (state.availability === 'offline') {
+      setPill(els.availabilityPill, 'Offline', 'pill--offline');
+    } else {
+      setPill(els.availabilityPill, 'Unknown', 'pill--unknown');
+    }
+
+    if (state.enabled === true) {
+      setPill(els.enabledPill, 'ON', 'pill--on');
+    } else if (state.enabled === false) {
+      setPill(els.enabledPill, 'OFF', 'pill--off');
+    } else {
+      setPill(els.enabledPill, 'Unknown', 'pill--unknown');
+    }
+
+    els.versionValue.textContent = state.version || '—';
+    els.currentUserValue.textContent = state.currentUser === null ? '—' : (state.currentUser || 'None');
+    els.runningGameValue.textContent = state.runningGame === null ? '—' : (state.runningGame || 'None');
+
+    const connecting = state.brokerStatus === 'connecting';
+    els.connectButton.textContent = connecting ? 'Connecting...' : (state.client ? 'Reconnect' : 'Connect');
+    els.connectButton.disabled = connecting;
+    els.disconnectButton.disabled = demo || !state.client;
+  }
+
+  function brokerStatusView() {
+    if (state.brokerStatus === 'connected') {
+      return ['Connected', 'pill--online'];
+    }
+    if (state.brokerStatus === 'connecting') {
+      return ['Connecting', 'pill--unknown'];
+    }
+    if (state.brokerStatus === 'reconnecting') {
+      return ['Reconnecting', 'pill--offline'];
+    }
+    return ['Disconnected', 'pill--unknown'];
+  }
+
+  function setPill(element, text, className) {
+    element.textContent = text;
+    element.className = `pill ${className}`;
+  }
+
+  function renderGlobalBanner() {
+    if (state.demo) {
+      els.globalBanner.hidden = true;
+      return;
+    }
+
+    let title = '';
+    let text = '';
+    let variant = 'info';
+
+    if (state.brokerStatus === 'connecting') {
+      title = 'Connecting to the broker';
+      text = 'Commands will be enabled once the broker and the console are online.';
+    } else if (!state.client || state.brokerStatus === 'disconnected') {
+      title = 'Not connected';
+      text = 'Open Connection settings and choose Connect. Commands are disabled.';
+      variant = 'warning';
+    } else if (state.brokerStatus === 'reconnecting') {
+      if (state.everConnected) {
+        title = 'Broker connection lost';
+        text = 'Showing the last known state. Reconnecting every 4 seconds; commands are disabled.';
+      } else {
+        title = 'Cannot reach the broker';
+        text = 'Check the host, port, TLS setting and WebSocket listener. Retrying every 4 seconds; commands are disabled.';
+      }
+      variant = 'warning';
+    } else if (state.availability === 'offline') {
+      title = 'Console offline';
+      text = 'The console is asleep or the bridge is stopped. Commands are disabled, and QoS 0 messages are not queued for the console.';
+      variant = 'warning';
+    } else if (state.availability === 'unknown') {
+      title = 'Waiting for the console';
+      text = 'Connected to the broker. Waiting for the retained availability message from the console.';
+    } else if (!state.token) {
+      title = 'Read-only mode';
+      text = 'The console is online. Enter the bridge token in Connection settings to send commands.';
+    } else if (!tokenLooksValid(state.token)) {
+      title = 'Invalid token format';
+      text = 'Commands are disabled. The bridge expects 16 to 128 characters from A-Z a-z 0-9 . _ - and rejects the public examples.';
+      variant = 'warning';
+    } else {
+      els.globalBanner.hidden = true;
+      return;
+    }
+
+    els.globalBanner.hidden = false;
+    els.globalBanner.dataset.variant = variant;
+    els.globalBannerTitle.textContent = title;
+    els.globalBannerText.textContent = text;
+  }
+
+  function renderUser(user) {
+    const data = user.data;
+    const alias = state.aliases[user.uid] || '';
+    const nickname = state.nicknames.get(uidKey(user.uid)) || '';
+    const displayName = alias || nickname || user.uid;
+
+    user.els.title.textContent = displayName;
+    user.els.uid.textContent = `UID ${user.uid}`;
+    if (alias && nickname) {
+      user.els.origin.textContent = ` · ${nickname} · local name`;
+    } else if (alias) {
+      user.els.origin.textContent = ' · local name';
+    } else if (nickname) {
+      user.els.origin.textContent = ' · nickname from request';
+    } else {
+      user.els.origin.textContent = '';
+    }
+    user.els.alias.textContent = alias ? 'Edit name' : 'Local name';
+
+    setMetric(user.els.used, data.used);
+    setMetric(user.els.remaining, data.remaining, data.remaining !== null && data.remaining <= 0, data.remaining !== null && data.remaining > 0 && data.remaining <= 15);
+    setMetric(user.els.bonus, data.bonus);
+
+    const pendingLimit = getPending(user.uid, 'limit');
+    if (pendingLimit) {
+      user.els.limitOutput.textContent = `${pendingLimit.target} min (pending)`;
+    } else {
+      user.els.limitOutput.textContent = data.limit === null ? '—' : `${data.limit} min`;
+    }
+    if (!user.limitDragging && !pendingLimit) {
+      user.els.limit.value = String(data.limit === null ? 0 : data.limit);
+    }
+
+    for (const field of ['start', 'bedtime']) {
+      const input = user.els[field];
+      const pending = getPending(user.uid, field);
+      if (!pending && document.activeElement !== input) {
+        input.value = data[field] === null ? '' : data[field];
+      }
+    }
+
+    const effective = (data.limit === null ? 0 : data.limit) + (data.bonus === null ? 0 : data.bonus);
+    const used = data.used;
+    if (data.limit === null) {
+      user.els.meter.value = 0;
+      user.els.meter.setAttribute('aria-valuetext', 'Waiting for the console state');
+      user.els.meter.classList.remove('is-low', 'is-full');
+      user.els.meterText.textContent = 'Waiting for the console state…';
+    } else {
+      let percent = 0;
+      if (effective > 0 && used !== null) {
+        percent = Math.min(100, Math.round((used / effective) * 100));
+      } else if (used !== null && used > 0) {
+        percent = 100;
+      }
+      user.els.meter.value = percent;
+      user.els.meter.setAttribute('aria-valuetext', used === null ? 'Usage unknown' : `${used} of ${effective} minutes used today`);
+      user.els.meter.classList.toggle('is-low', percent >= 80 && percent < 100);
+      user.els.meter.classList.toggle('is-full', percent >= 100);
+      user.els.meterText.textContent = used === null ? 'Usage unknown' : `${used} of ${effective} min used today`;
+    }
+
+    user.els.limit.setAttribute('aria-label', `Daily limit in minutes for ${displayName}`);
+    user.els.start.setAttribute('aria-label', `Earliest play time for ${displayName}, HH:MM:SS`);
+    user.els.bedtime.setAttribute('aria-label', `Bed time for ${displayName}, HH:MM:SS`);
+    user.els.alias.setAttribute('aria-label', `Set a local display name for ${displayName}`);
+    for (const button of user.els.bonusButtons) {
+      button.setAttribute('aria-label', `Add ${button.dataset.value} extra minutes for ${displayName}`);
+    }
+    updateUserControlState(user);
+  }
+
+  function setMetric(element, value, isEmpty = false, isLow = false) {
+    element.textContent = value === null ? '—' : String(value);
+    element.classList.toggle('is-empty', isEmpty);
+    element.classList.toggle('is-low', isLow);
+  }
+
+  function updateUserControlState(user) {
+    const send = canSendCommands();
+    const pendingLimit = hasPending(user.uid, 'limit');
+    const pendingStart = hasPending(user.uid, 'start');
+    const pendingBedtime = hasPending(user.uid, 'bedtime');
+    const pendingBonus = hasPending(user.uid, 'bonus');
+
+    user.els.limit.disabled = !send || user.data.limit === null || Boolean(pendingLimit);
+    user.els.start.disabled = !send || user.data.start === null || Boolean(pendingStart);
+    user.els.bedtime.disabled = !send || user.data.bedtime === null || Boolean(pendingBedtime);
+    for (const button of user.els.bonusButtons) {
+      button.disabled = !send || Boolean(pendingBonus);
+    }
+  }
+
+  function refreshCommandAvailability() {
+    for (const user of state.users.values()) {
+      updateUserControlState(user);
+    }
+    updateExtraControlState();
+  }
+
+  function canSendCommands() {
+    return commandBlockReason() === null;
+  }
+
+  function commandBlockReason() {
+    if (state.demo) {
+      return null;
+    }
+    if (!state.client) {
+      return 'Connect to the broker first.';
+    }
+    if (state.brokerStatus !== 'connected') {
+      return 'Waiting for the broker connection.';
+    }
+    if (state.availability === 'offline') {
+      return 'The console is offline.';
+    }
+    if (state.availability !== 'online') {
+      return 'Waiting for the console availability.';
+    }
+    if (state.remoteManagement === false) {
+      return 'Remote settings are blocked on the console (Admin > Remote settings).';
+    }
+    if (!state.token) {
+      return 'The bridge token is empty (read-only).';
+    }
+    if (!tokenLooksValid(state.token)) {
+      return 'The bridge token format is invalid.';
+    }
+    return null;
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Commands and confirmation                                                */
+  /* ----------------------------------------------------------------------- */
+
+  function pendingKey(uid, field) {
+    return `${uid}\u0000${field}`;
+  }
+
+  function getPending(uid, field) {
+    return state.pending.get(pendingKey(uid, field));
+  }
+
+  function hasPending(uid, field) {
+    return state.pending.has(pendingKey(uid, field));
+  }
+
+  function setCardStatus(user, text, kind) {
+    user.els.status.textContent = prefixDemo(text);
+    user.els.status.dataset.kind = kind;
+  }
+
+  function setExtraStatus(text, kind) {
+    els.extraStatus.textContent = prefixDemo(text);
+    els.extraStatus.dataset.kind = kind;
+  }
+
+  function prefixDemo(text) {
+    return state.demo ? `Demo · ${text}` : text;
+  }
+
+  function setCommandStatus(pending, text, kind) {
+    if (pending.field === 'extra_time_request') {
+      setExtraStatus(text, kind);
+      return;
+    }
+    const user = state.users.get(pending.uid);
+    if (user) {
+      setCardStatus(user, text, kind);
+    }
+    if (pending.source === 'request') {
+      setExtraStatus(text, kind);
+    }
+  }
+
+  function startPending(pending) {
+    const key = pendingKey(pending.uid, pending.field);
+    cancelPending(state.pending.get(key), { silent: true });
+    const entry = {
+      uid: pending.uid,
+      field: pending.field,
+      target: pending.target,
+      previous: pending.previous,
+      source: pending.source || 'card',
+      key,
+      timer: null
+    };
+    entry.timer = window.setTimeout(() => failPendingTimeout(key), CONFIRM_TIMEOUT_MS);
+    state.pending.set(key, entry);
+    setCommandStatus(entry, `Sent ${describeTarget(entry)}. Waiting for the console state...`, 'pending');
+    refreshCommandAvailability();
+    return entry;
+  }
+
+  function cancelPending(pending, { silent = false } = {}) {
+    if (!pending) {
+      return;
+    }
+    if (pending.timer) {
+      window.clearTimeout(pending.timer);
+    }
+    state.pending.delete(pending.key);
+    if (!silent) {
+      refreshCommandAvailability();
+    }
+  }
+
+  function failPendingTimeout(key) {
+    const pending = state.pending.get(key);
+    if (!pending) {
+      return;
+    }
+    failPending(pending, 'No state change after 3 s. Check the bridge token and Admin > Remote settings on the console.');
+  }
+
+  function confirmPending(pending, message) {
+    if (!pending || !state.pending.has(pending.key)) {
+      return;
+    }
+    cancelPending(pending, { silent: true });
+    setCommandStatus(pending, message, 'success');
+    logEvent(prefixDemo(message), 'success');
+    const user = state.users.get(pending.uid);
+    if (user) {
+      renderUser(user);
+      forceUserControl(user, pending.field);
+    }
+    refreshCommandAvailability();
+  }
+
+  function failPending(pending, message) {
+    if (!pending || !state.pending.has(pending.key)) {
+      return;
+    }
+    cancelPending(pending, { silent: true });
+    setCommandStatus(pending, message, 'warning');
+    logEvent(prefixDemo(message), 'warning');
+    const user = state.users.get(pending.uid);
+    if (user) {
+      renderUser(user);
+      forceUserControl(user, pending.field);
+    }
+    refreshCommandAvailability();
+  }
+
+  function forceUserControl(user, field) {
+    if (field === 'limit') {
+      user.limitDragging = false;
+      user.els.limit.value = String(user.data.limit === null ? 0 : user.data.limit);
+      user.els.limitOutput.textContent = user.data.limit === null ? '—' : `${user.data.limit} min`;
+    } else if (field === 'start' || field === 'bedtime') {
+      const input = user.els[field];
+      input.value = user.data[field] === null ? '' : user.data[field];
+    }
+  }
+
+  function failAllPending(message) {
+    for (const pending of Array.from(state.pending.values())) {
+      failPending(pending, message);
+    }
+  }
+
+  function cancelAllPending() {
+    for (const pending of Array.from(state.pending.values())) {
+      cancelPending(pending, { silent: true });
+    }
+    state.pending.clear();
+  }
+
+  function handlePendingFieldUpdate(user, field, value) {
+    const pending = getPending(user.uid, field);
+    if (!pending) {
+      return;
+    }
+
+    if (field === 'bonus') {
+      if (value !== pending.previous) {
+        confirmPending(pending, `Confirmed by the console: bonus is now ${value} min.`);
+      }
+      return;
+    }
+
+    if (value === pending.target) {
+      if (field === 'limit') {
+        confirmPending(pending, `Confirmed by the console: limit is now ${value} min.`);
+      } else if (field === 'start') {
+        confirmPending(pending, `Confirmed by the console: play from is now ${value}.`);
+      } else if (field === 'bedtime') {
+        confirmPending(pending, `Confirmed by the console: bed time is now ${value}.`);
+      }
+      return;
+    }
+
+    if (value !== pending.previous) {
+      failPending(pending, `The console reports ${describeFieldValue(field, value)} instead of the requested ${describeFieldValue(field, pending.target)}.`);
+    }
+  }
+
+  function describeTarget(pending) {
+    if (pending.field === 'extra_time_request') {
+      return 'the dismiss request';
+    }
+    if (pending.field === 'bonus') {
+      return `+${pending.target} min`;
+    }
+    if (pending.field === 'limit') {
+      return `${pending.target} min`;
+    }
+    if (pending.field === 'start') {
+      return `play from ${pending.target}`;
+    }
+    return `bed time ${pending.target}`;
+  }
+
+  function describeFieldValue(field, value) {
+    if (field === 'limit') {
+      return `${value} min`;
+    }
+    if (field === 'bonus') {
+      return `${value} min of bonus`;
+    }
+    if (field === 'start') {
+      return `play from ${value}`;
+    }
+    if (field === 'bedtime') {
+      return `bed time ${value}`;
+    }
+    return String(value);
+  }
+
+  function sendLimit(user, value) {
+    if (!Number.isInteger(value) || value < 0 || value > 1440) {
+      setCardStatus(user, 'Choose a daily limit between 0 and 1440 minutes.', 'warning');
+      renderUser(user);
+      return;
+    }
+    if (value === user.data.limit) {
+      setCardStatus(user, `The console already reports ${value} min. No command was sent.`, 'info');
+      renderUser(user);
+      return;
+    }
+    const pending = {
+      uid: user.uid,
+      field: 'limit',
+      target: value,
+      previous: user.data.limit,
+      source: 'card'
+    };
+    publishCommand(`${state.baseTopic}/cmd/${user.uid}/limit`, { token: state.token, value }, pending);
+  }
+
+  function sendTime(user, field, rawValue) {
+    const parsed = normalizeTime(rawValue);
+    if (!parsed) {
+      setCardStatus(user, 'Enter a valid 24-hour time (HH:MM or HH:MM:SS).', 'warning');
+      renderUser(user);
+      return;
+    }
+    // The console stores minutes (bridge.json documents HH:MM:SS but discards
+    // seconds), so the command and the confirmation both use HH:MM:00.
+    const value = `${parsed.slice(0, 5)}:00`;
+    if (value === user.data[field]) {
+      setCardStatus(user, 'The console already reports this value. No command was sent.', 'info');
+      renderUser(user);
+      return;
+    }
+    const pending = {
+      uid: user.uid,
+      field,
+      target: value,
+      previous: user.data[field],
+      source: 'card'
+    };
+    publishCommand(`${state.baseTopic}/cmd/${user.uid}/${field}`, { token: state.token, value }, pending);
+  }
+
+  function sendBonus(uid, minutes, source) {
+    if (!BONUS_VALUES.has(minutes)) {
+      setExtraStatus('Unsupported bonus amount.', 'warning');
+      return;
+    }
+    if (!UID_PATTERN.test(uid)) {
+      setExtraStatus('The request does not contain a usable account UID.', 'warning');
+      return;
+    }
+    if (hasPending(uid, 'bonus')) {
+      return;
+    }
+    const user = state.users.get(uid);
+    const pending = {
+      uid,
+      field: 'bonus',
+      target: minutes,
+      previous: user ? user.data.bonus : null,
+      source: source || 'card'
+    };
+    publishCommand(`${state.baseTopic}/cmd/${uid}/bonus`, { token: state.token, value: minutes }, pending);
+  }
+
+  function sendDismiss() {
+    if (hasPending(EXTRA_PENDING_UID, 'extra_time_request')) {
+      return;
+    }
+    const pending = {
+      uid: EXTRA_PENDING_UID,
+      field: 'extra_time_request',
+      target: null,
+      previous: state.extra.pending,
+      source: 'dismiss'
+    };
+    publishCommand(`${state.baseTopic}/cmd/extra_time/dismiss`, { token: state.token }, pending);
+  }
+
+  function publishCommand(topic, payload, pending) {
+    const reason = commandBlockReason();
+    if (reason) {
+      setCommandStatus(pending, `Command not sent: ${reason}`, 'warning');
+      return;
+    }
+
+    if (state.demo) {
+      const entry = startPending(pending);
+      setCommandStatus(entry, `Simulated command on ${topic}. Updating the demo state...`, 'pending');
+      logEvent(`Demo: command simulated on ${topic} (no network).`, 'info');
+      const timer = window.setTimeout(() => applyDemoCommand(entry), 750);
+      state.demoTimeouts.add(timer);
+      return;
+    }
+
+    const client = state.client;
+    if (!client || !client.connected) {
+      setCommandStatus(pending, 'Command not sent: the broker is not connected.', 'warning');
+      return;
+    }
+
+    const entry = startPending(pending);
+    setCommandStatus(entry, `Sending ${describeTarget(entry)}...`, 'pending');
+
+    try {
+      client.publish(topic, JSON.stringify(payload), { qos: 0, retain: false }, (error) => {
+        if (state.client !== client) {
+          return;
+        }
+        const current = state.pending.get(entry.key);
+        if (error) {
+          if (current) {
+            cancelPending(current, { silent: true });
+          }
+          setCommandStatus(entry, `The broker rejected the command: ${describeMqttError(error)}`, 'warning');
+          logEvent(prefixDemo(`The broker rejected a command on ${topic}.`), 'warning');
+          refreshCommandAvailability();
+          return;
+        }
+        if (current) {
+          setCommandStatus(entry, `Sent ${describeTarget(entry)}. Waiting for the console state...`, 'pending');
+          logEvent(`Command sent on ${topic} (QoS 0, retain=false).`, 'info');
+        }
+      });
+    } catch (error) {
+      cancelPending(entry, { silent: true });
+      setCommandStatus(entry, `The command could not be published: ${describeMqttError(error)}`, 'warning');
+      logEvent(`Publishing a command on ${topic} failed.`, 'warning');
+      refreshCommandAvailability();
+    }
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Demo mode                                                                */
+  /* ----------------------------------------------------------------------- */
+
+  const DEMO_UID = '1234:5678';
+
+  function startDemo() {
+    const hadClient = Boolean(state.client);
+    if (hadClient) {
+      stopClient();
+    } else {
+      stopClient({ silent: true });
+    }
+    cancelAllPending();
+    cancelDemoTimers();
+    resetDashboardData();
+
+    state.demo = true;
+    state.brokerStatus = 'disconnected';
+    state.availability = 'online';
+    state.token = '';
+    state.version = '2.6.0 (demo)';
+    state.enabled = true;
+    state.remoteManagement = true;
+    state.currentUser = 'Luis';
+    state.runningGame = 'Demo Game';
+
+    const demoValues = {
+      used: 95,
+      remaining: 25,
+      bonus: 0,
+      limit: 120,
+      bedtime: '21:30:00',
+      start: '07:00:00'
+    };
+    const user = ensureUser(DEMO_UID);
+    for (const [field, value] of Object.entries(demoValues)) {
+      user.data[field] = CHART_FIELDS.has(field) ? value : normalizeTime(String(value));
+    }
+    state.extra.uid = DEMO_UID;
+    state.extra.nickname = 'Luis';
+    state.extra.pendingMinutes = 4;
+    state.extra.remainingMinutes = 25;
+    state.extra.pending = true;
+    state.nicknames.set(uidKey(DEMO_UID), 'Luis');
+
+    els.demoBadge.hidden = false;
+    els.demoNotice.hidden = false;
+    els.demoButton.textContent = 'Exit demo';
+    document.title = '[Demo] NS Parental Control - MQTT Dashboard';
+    setPanelOpen(false);
+    setConnectionMessage('Demo mode: fake data, no broker connection.', 'info');
+
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('demo') !== '1') {
+      try {
+        url.searchParams.set('demo', '1');
+        window.history.replaceState(null, '', url.href);
+      } catch (error) {
+        /* Some browsers refuse history updates for local files. */
+      }
+    }
+
+    logEvent('Demo mode started: all data is local and fake; no broker is contacted.', 'info');
+    for (const existing of state.users.values()) {
+      renderUser(existing);
+    }
+    renderAll();
+    renderExtra();
+  }
+
+  function leaveDemo({ silent = false, openPanel = true } = {}) {
+    if (!state.demo) {
+      return;
+    }
+    state.demo = false;
+    cancelDemoTimers();
+    cancelAllPending();
+    resetDashboardData();
+    state.brokerStatus = 'disconnected';
+    state.availability = 'unknown';
+    state.token = '';
+    els.demoBadge.hidden = true;
+    els.demoNotice.hidden = true;
+    els.demoButton.textContent = 'Try demo';
+    document.title = 'NS Parental Control - MQTT Dashboard';
+
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('demo') === '1') {
+      try {
+        url.searchParams.delete('demo');
+        window.history.replaceState(null, '', url.href);
+      } catch (error) {
+        /* Some browsers refuse history updates for local files. */
+      }
+    }
+
+    if (!silent) {
+      setConnectionMessage('Demo ended. Connect to your broker to see real data.', 'info');
+      logEvent('Demo ended.', 'info');
+    }
+    if (openPanel) {
+      setPanelOpen(true);
+    }
+    renderAll();
+  }
+
+  function cancelDemoTimers() {
+    for (const timer of state.demoTimeouts) {
+      window.clearTimeout(timer);
+    }
+    state.demoTimeouts.clear();
+  }
+
+  function applyDemoCommand(entry) {
+    if (!state.demo || !state.pending.has(entry.key)) {
+      return;
+    }
+
+    if (entry.field === 'extra_time_request') {
+      state.extra.pending = false;
+      state.extra.uid = '';
+      state.extra.nickname = '';
+      state.extra.pendingMinutes = null;
+      state.extra.remainingMinutes = null;
+      renderExtra();
+      confirmPending(getPending(EXTRA_PENDING_UID, 'extra_time_request'), 'The request was dismissed.');
+      return;
+    }
+
+    const user = state.users.get(entry.uid);
+    if (!user) {
+      failPending(entry, 'Demo: the user disappeared before the fake state update.');
+      return;
+    }
+
+    if (entry.field === 'limit') {
+      user.data.limit = entry.target;
+      if (user.data.used !== null && user.data.bonus !== null) {
+        user.data.remaining = Math.max(0, entry.target + user.data.bonus - user.data.used);
+      }
+    } else if (entry.field === 'start' || entry.field === 'bedtime') {
+      user.data[entry.field] = entry.target;
+    } else if (entry.field === 'bonus') {
+      user.data.bonus = (user.data.bonus === null ? 0 : user.data.bonus) + entry.target;
+      user.data.remaining = user.data.remaining === null ? null : user.data.remaining + entry.target;
+      if (state.extra.pending && uidKey(state.extra.uid) === uidKey(entry.uid)) {
+        state.extra.pending = false;
+        state.extra.uid = '';
+        state.extra.nickname = '';
+        state.extra.pendingMinutes = null;
+        state.extra.remainingMinutes = null;
+        renderExtra();
+      }
+    }
+
+    handlePendingFieldUpdate(user, entry.field, user.data[entry.field]);
+    renderUser(user);
+    renderHeader();
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Local display names                                                      */
+  /* ----------------------------------------------------------------------- */
+
+  function openAliasDialog(uid) {
+    state.aliasTargetUid = uid;
+    els.aliasUid.textContent = uid;
+    els.aliasInput.value = state.aliases[uid] || '';
+
+    if (typeof els.aliasDialog.showModal === 'function') {
+      els.aliasDialog.showModal();
+      window.setTimeout(() => els.aliasInput.focus(), 0);
+    } else {
+      const value = window.prompt('Local display name for this UID (leave empty to remove):', els.aliasInput.value);
+      if (value !== null) {
+        setAlias(uid, value);
+      }
+      state.aliasTargetUid = null;
+    }
+  }
+
+  function saveAliasFromDialog() {
+    const uid = state.aliasTargetUid;
+    if (!uid) {
+      return;
+    }
+    setAlias(uid, els.aliasInput.value);
+    closeAliasDialog();
+  }
+
+  function setAlias(uid, rawValue) {
+    const value = clip(String(rawValue || '').trim(), 40);
+    if (value) {
+      state.aliases[uid] = value;
+    } else {
+      delete state.aliases[uid];
+    }
+    saveAliases();
+    for (const user of state.users.values()) {
+      renderUser(user);
+    }
+  }
+
+  function closeAliasDialog() {
+    state.aliasTargetUid = null;
+    if (typeof els.aliasDialog.close === 'function' && els.aliasDialog.open) {
+      els.aliasDialog.close();
+    }
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Utilities                                                                */
+  /* ----------------------------------------------------------------------- */
+
+  function resetDashboardData() {
+    cancelAllPending();
+    for (const user of state.users.values()) {
+      user.el.remove();
+    }
+    state.users.clear();
+    state.nicknames.clear();
+    state.version = null;
+    state.enabled = null;
+    state.remoteManagement = null;
+    state.currentUser = null;
+    state.runningGame = null;
+    state.extra = {
+      pending: false,
+      uid: '',
+      nickname: '',
+      pendingMinutes: null,
+      remainingMinutes: null
+    };
+    els.extraBanner.hidden = true;
+    clearExtraStatus();
+    updateUsersHint();
+    renderHeader();
+    renderGlobalBanner();
+    refreshCommandAvailability();
+  }
+
+  function uidKey(uid) {
+    return String(uid || '').replace(/:/g, '_');
+  }
+
+  function clip(value, max) {
+    const text = String(value === null || value === undefined ? '' : value);
+    return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text;
+  }
+
+  function describeMqttError(error) {
+    const raw = String(error && error.message ? error.message : error || 'Unknown error');
+    const message = clip(raw.replace(/\s+/g, ' ').trim(), 220);
+    const lower = message.toLowerCase();
+
+    if (lower.includes('not authorized') || lower.includes('bad user name') || lower.includes('bad username') || lower.includes('bad password')) {
+      return 'The broker rejected the credentials (not authorized). Check the broker username and password.';
+    }
+    if (lower.includes('certificate') || lower.includes('tls') || lower.includes('ssl') || lower.includes('self signed')) {
+      return 'The TLS certificate was rejected by the browser. Use a certificate trusted by this device, or disable TLS only on a trusted LAN.';
+    }
+    if (lower.includes('websocket') || lower.includes('econnrefused') || lower.includes('connection refused') || lower.includes('failed to connect')) {
+      return 'The WebSocket connection failed. Check the host, the port (9001 by default), the TLS setting and that the broker has a WebSocket listener.';
+    }
+    if (lower.includes('timeout') || lower.includes('timed out')) {
+      return 'The broker did not answer in time. Check the host, the port and the network.';
+    }
+    return message || 'Unknown MQTT error.';
+  }
+
+  function logEventThrottled(message, level) {
+    const now = Date.now();
+    if (state.lastErrorKey === message && now - state.lastErrorAt < 15000) {
+      return;
+    }
+    state.lastErrorKey = message;
+    state.lastErrorAt = now;
+    logEvent(message, level);
+  }
+
+  function logEvent(message, level) {
+    const item = document.createElement('li');
+    const time = document.createElement('span');
+    const kind = document.createElement('span');
+    const text = document.createElement('span');
+
+    time.className = 'log-time';
+    time.textContent = timeFormatter.format(new Date());
+    kind.className = `log-level log-level--${level || 'info'}`;
+    kind.textContent = level || 'info';
+    text.className = 'log-message';
+    text.textContent = String(message);
+
+    item.append(time, kind, text);
+
+    const atBottom = els.eventLog.scrollHeight - els.eventLog.scrollTop - els.eventLog.clientHeight < 36;
+    els.eventLog.append(item);
+    while (els.eventLog.children.length > MAX_LOG_ENTRIES) {
+      els.eventLog.firstElementChild.remove();
+    }
+    if (atBottom) {
+      els.eventLog.scrollTop = els.eventLog.scrollHeight;
+    }
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* Events                                                                   */
+  /* ----------------------------------------------------------------------- */
+
+  function bindEvents() {
+    els.connectionForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      connectFromForm();
+    });
+
+    els.connectionToggle.addEventListener('click', () => {
+      setPanelOpen(els.connectionPanel.hidden);
+    });
+
+    els.disconnectButton.addEventListener('click', manualDisconnect);
+
+    els.clearSettingsButton.addEventListener('click', () => {
+      const confirmed = window.confirm('Remove the saved broker settings, the bridge token and the local display names from this browser? The active connection will be closed.');
+      if (!confirmed) {
+        return;
+      }
+
+      const wasDemo = state.demo;
+      if (!wasDemo) {
+        stopClient({ silent: true });
+        cancelAllPending();
+        resetDashboardData();
+        setPanelOpen(true);
+      }
+      try {
+        window.localStorage.removeItem(SETTINGS_KEY);
+        window.localStorage.removeItem(ALIASES_KEY);
+      } catch (error) {
+        /* Storage may be unavailable; the form is still cleared. */
+      }
+      state.aliases = {};
+      state.token = '';
+      fillForm(DEFAULT_SETTINGS);
+      updateTokenHint();
+      if (wasDemo) {
+        for (const user of state.users.values()) {
+          renderUser(user);
+        }
+      }
+      setConnectionMessage('Saved settings, token and local names were removed from this browser.', 'info');
+      logEvent('Cleared the saved settings, token and local names from this browser.', 'info');
+      renderAll();
+    });
+
+    els.demoButton.addEventListener('click', () => {
+      if (state.demo) {
+        leaveDemo();
+      } else {
+        startDemo();
+      }
+    });
+
+    els.token.addEventListener('input', () => {
+      updateTokenHint();
+      renderGlobalBanner();
+      refreshCommandAvailability();
+    });
+
+    els.extraDismiss.addEventListener('click', sendDismiss);
+    for (const button of els.extraBonusButtons) {
+      button.addEventListener('click', () => {
+        sendBonus(state.extra.uid, Number(button.dataset.extraBonus), 'request');
+      });
+    }
+
+    els.clearLog.addEventListener('click', () => {
+      els.eventLog.replaceChildren();
+    });
+
+    els.aliasForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      saveAliasFromDialog();
+    });
+    els.aliasCancel.addEventListener('click', closeAliasDialog);
+    els.aliasReset.addEventListener('click', () => {
+      if (state.aliasTargetUid) {
+        setAlias(state.aliasTargetUid, '');
+      }
+      closeAliasDialog();
+    });
+    els.aliasDialog.addEventListener('close', () => {
+      state.aliasTargetUid = null;
+    });
+
+    for (const input of [els.host, els.port, els.path, els.baseTopic, els.username]) {
+      input.addEventListener('input', () => input.removeAttribute('aria-invalid'));
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

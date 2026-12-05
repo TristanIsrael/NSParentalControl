@@ -75,6 +75,14 @@ Parental control has the following features:
 **All users**
 - Interface and notifications are shown in the console language (English and French, since 2.3)
 
+The MQTT bridge is a standard MQTT client: Home Assistant is not required. Any
+MQTT client can read the state and apply the same commands (see the
+[MQTT API](docs/mqtt-api.md)), and a standalone
+[MQTT dashboard](tools/mqtt-dashboard.html) is provided for setups without Home
+Assistant. Notifications without Home Assistant are covered in the
+[notification guide](docs/notifications.md) (ntfy/Telegram through a Node-RED
+relay).
+
 ## Coming features
 
 Coming features are in the [GitHub project](https://github.com/users/TristanIsrael/projects/6/views/1) page.

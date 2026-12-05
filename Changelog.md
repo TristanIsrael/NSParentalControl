@@ -36,6 +36,17 @@
 - Extra time request sensor, dismiss button, `+30`/`+60` minute buttons, example
   automation (`ha/extra-time-request.yaml`) and an updated dashboard.
 
+### Tools
+
+- New `docs/mqtt-api.md` documents the MQTT bridge independently of Home
+  Assistant, with `tools/mosquitto-websocket.conf` as a commented broker
+  configuration.
+- New standalone `tools/mqtt-dashboard.html` (MQTT.js vendored) for setups
+  without Home Assistant: user discovery, limits, playtime window, extra-time
+  approval and dismiss.
+- New `docs/notifications.md` and `node-red/extra-time-request.json` describe and
+  implement ntfy/Telegram notifications through a Node-RED relay.
+
 ## Release 2.5.1
 
 ### Sysmodule

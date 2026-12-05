@@ -14,6 +14,9 @@ It can be used freely.
 
 The user manual can be found [here](docs/manual.md).
 
+For a local snapshot of the project goals, current status, known risks and next
+steps, see [PROJECT_STATUS.txt](PROJECT_STATUS.txt).
+
 ## Dependencies
 
 **Needs a CFW (Atmosphère).**

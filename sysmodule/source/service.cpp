@@ -30,7 +30,9 @@
 #include "database/history_db.h"
 #include "database/settings_db.h"
 #include "monitor.h"
+#include "bridge/bridge.h"
 #include "notifications_controller.h"
+#include "extra_time_request.h"
 
 using namespace alefbet::pctrl::logger;
 using namespace alefbet::pctrl::database::history;
@@ -89,6 +91,10 @@ namespace alefbet::pctrl::srv {
     void Service::showScreenTimeout(u64 targetPid, const std::function<bool()>& stillBlocked) {        
         logDebug("[Service] Starting 60s countdown with notifications for PID %llu\n", targetPid);
 
+        // A cancellation applies to the countdown it interrupted. Clear it for
+        // the new countdown, otherwise a single cancelled countdown would
+        // disable every later timeout until the sysmodule restarts.
+        timeout_cancelled_ = false;
         timeout_target_pid_ = targetPid;
         constexpr int totalSeconds = 60;
         constexpr int intervalSeconds = 10;
@@ -226,7 +232,7 @@ namespace alefbet::pctrl::srv {
         // Get the daily limit
         auto settings = loadSettings();
         const auto& userId = accountUidToString(user.uid);
-        const auto& daily_limit = getDailyLimitForUser(userId);
+        const auto& daily_limit = getEffectiveDailyLimit(userId);
         s16 remaining_time_in_minutes = 0;
         if(daily_limit > usage_time_in_minutes) {
             remaining_time_in_minutes = daily_limit - usage_time_in_minutes;
@@ -353,7 +359,7 @@ namespace alefbet::pctrl::srv {
 
         std::string s_pin = std::to_string(pin[0]) +"," +std::to_string(pin[1]) +"," +std::to_string(pin[2]) +"," +std::to_string(pin[3]);
 
-        logDebug("[Service] Setting admin PIN to %s\n", s_pin.c_str());
+        logDebug("[Service] Setting the admin PIN\n");
         auto settings = loadSettings();
         
         Setting settingPin {
@@ -402,7 +408,8 @@ namespace alefbet::pctrl::srv {
             adminPin = std::to_string(DefaultPin[0]) +"," +std::to_string(DefaultPin[1]) +"," +std::to_string(DefaultPin[2]) +"," +std::to_string(DefaultPin[3]);
             logDebug("[Service] No PIN defined. Using default.\n");
         }
-        logDebug("[Service] verify admin PIN. Recv=%s. ref=%s\n", s_pin.c_str(), adminPin.c_str());
+        // Never log the PIN or its reference value, even at DEBUG level.
+        logDebug("[Service] Verifying the admin PIN\n");
         request->appendReplyValue(adminPin == s_pin ? true : false);
 
         return Ipc::Result::Ok;
@@ -506,10 +513,15 @@ namespace alefbet::pctrl::srv {
 
     /*! @brief Retrieves the current enabled state of the service.
      *
+     * The setting can also be changed remotely by the Home Assistant bridge,
+     * so it is read again instead of trusting a cached value: the overlay must
+     * always show the state that is actually enforced.
+     *
      * @param request IPC request.
      * @return Ipc::Result::Ok on success.
      */
     Ipc::Result Service::isEnabled(Ipc::Request* request) {
+        enabled_ = helpers::isEnabled();
         logDebug("[Service] getting current service state: %i\n", enabled_);
 
         request->appendReplyValue(enabled_ ? (u8)1 : (u8)0);
@@ -540,6 +552,15 @@ namespace alefbet::pctrl::srv {
 
         saveSetting(setting);
         enabled_ = isEnabled;
+
+        if(!enabled_) {
+            // A pending request cannot be granted from Home Assistant anymore:
+            // the bridge stops enforcing writes and the request is dropped.
+            extra_time::clearAll();
+            if(bridge_ != nullptr) {
+                bridge_->requestStateRefresh();
+            }
+        }
 
         if(monitor_ == nullptr) {
             // The monitor thread has not registered itself yet (startup)
@@ -964,6 +985,18 @@ namespace alefbet::pctrl::srv {
             case Ipc::Command::GetAdjustedCurrentTime: {
                 return getAdjustedCurrentTime(request);
             }
+            case Ipc::Command::GetBridgeStatus: {
+                return getBridgeStatus(request);
+            }
+            case Ipc::Command::SetRemoteManagement: {
+                return setRemoteManagement(request);
+            }
+            case Ipc::Command::RequestExtraTime: {
+                return requestExtraTime(request);
+            }
+            case Ipc::Command::GetExtraTimeRequestStatus: {
+                return getExtraTimeRequestStatus(request);
+            }
             default: {
                 logError("[Service] command %i not supported.\n", request->cmd());                
                 return Ipc::Result::BadInput;
@@ -994,6 +1027,166 @@ namespace alefbet::pctrl::srv {
         const auto adjustedTime = monitor_->getAdjustedCurrentTime();
         request->appendReplyValue(adjustedTime);
         
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Returns the Home Assistant bridge state as a bitmask.
+     *
+     * Bit 0: the bridge is configured and enabled. Bit 1: the remote
+     * management is allowed. Bit 2: an MQTT session is established.
+     *
+     * @param request IPC request.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::getBridgeStatus(Ipc::Request* request) {
+        u32 status = 0;
+
+        if(bridge_ != nullptr) {
+            const auto bridgeStatus = bridge_->status();
+            status |= bridgeStatus.enabled ? 0x01 : 0;
+            status |= bridgeStatus.remoteManagement ? 0x02 : 0;
+            status |= bridgeStatus.connected ? 0x04 : 0;
+        }
+
+        request->appendReplyValue(status);
+
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Enables or disables the remote settings (Home Assistant).
+     *
+     * @param request IPC request containing the new state as a u8.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::setRemoteManagement(Ipc::Request* request) {
+        u8 enabled = 0;
+
+        Ipc::Result rc = request->readRequestValue(enabled);
+        if(rc != Ipc::Result::Ok) {
+            logError("[Service] Could not read request value (remote management)\n");
+            return rc;
+        }
+
+        if(bridge_ == nullptr) {
+            logError("[Service] Bridge not initialized\n");
+            return Ipc::Result::Error;
+        }
+
+        if(!bridge_->setRemoteManagement(enabled != 0)) {
+            logError("[Service] The remote management state could not be saved\n");
+            return Ipc::Result::Error;
+        }
+
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Records an extra time request for the current user.
+     *
+     * The request carries no duration: the parent chooses the number of extra
+     * minutes from Home Assistant. It is refused when the parental control is
+     * disabled, when no game or user is active, when the bridge cannot publish
+     * it, or when the remote settings are blocked.
+     *
+     * @param request IPC request without argument. Reply: ExtraTimeRequestStatus.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::requestExtraTime(Ipc::Request* request) {
+        Ipc::ExtraTimeRequestStatus status{0, 0, 0};
+
+        if(!helpers::isEnabled()) {
+            logDebug("[Service] Extra time request refused: parental control disabled\n");
+            status.result = 5;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto pid = helpers::getRunningApplicationPid();
+        const auto user = helpers::getCurrentUser();
+        if(pid == 0 || !user.isValid() || helpers::isUserSelectionInProgress()) {
+            logDebug("[Service] Extra time request refused: no user / app started\n");
+            status.result = 2;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        if(bridge_ == nullptr) {
+            logDebug("[Service] Extra time request refused: bridge not available\n");
+            status.result = 3;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto bridgeStatus = bridge_->status();
+        if(!bridgeStatus.enabled) {
+            logDebug("[Service] Extra time request refused: bridge not available\n");
+            status.result = 3;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        if(!bridgeStatus.remoteManagement) {
+            logDebug("[Service] Extra time request refused: remote settings blocked\n");
+            status.result = 4;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const s64 now = helpers::getSteadyClockSeconds();
+        if(now < 0) {
+            logError("[Service] Cannot record the extra time request: the monotonic clock is unavailable\n");
+            status.result = 6;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto nowSeconds = static_cast<std::uint64_t>(now);
+        const std::string uid = helpers::accountUidToString(user.uid);
+        const auto result = extra_time::request(uid, nowSeconds);
+
+        if(result == extra_time::RequestResult::Accepted) {
+            logInfo("[Service] Extra time requested by %s\n", user.nickname.c_str());
+            NotificationsController::notifyExtraTimeRequested();
+            bridge_->requestExtraTimeStateReset();
+        } else {
+            // Another request is already waiting for a parent: the reply still
+            // describes it so the overlay shows the waiting state.
+            logDebug("[Service] Extra time request already pending\n");
+            status.result = 1;
+        }
+
+        const auto pending = extra_time::pending(nowSeconds);
+        status.pending = pending.has_value() ? 1 : 0;
+        status.pendingMinutes = extra_time::pendingMinutes(nowSeconds);
+
+        request->appendReplyValue(status);
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Returns the extra time request waiting for a parent.
+     *
+     * An expired request is dropped here, so the overlay reflects the same
+     * 30-minute lifetime as the bridge.
+     *
+     * @param request IPC request without argument. Reply: ExtraTimeRequestStatus.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::getExtraTimeRequestStatus(Ipc::Request* request) {
+        Ipc::ExtraTimeRequestStatus status{0, 0, 0};
+
+        const s64 now = helpers::getSteadyClockSeconds();
+        if(now < 0) {
+            logError("[Service] Cannot read the extra time request: the monotonic clock is unavailable\n");
+            status.result = 6;
+            request->appendReplyValue(status);
+            return Ipc::Result::Ok;
+        }
+
+        const auto nowSeconds = static_cast<std::uint64_t>(now);
+        const auto pending = extra_time::pending(nowSeconds);
+        status.pending = pending.has_value() ? 1 : 0;
+        status.pendingMinutes = extra_time::pendingMinutes(nowSeconds);
+
+        request->appendReplyValue(status);
         return Ipc::Result::Ok;
     }
 

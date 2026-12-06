@@ -1,0 +1,84 @@
+# Home Assistant script: grant extra play time, even while the console sleeps.
+#
+# Commands are published at QoS 0 and are not queued by the broker: a grant
+# sent while the console is asleep (or the bridge is reconnecting) is lost.
+# This script works around it without changing the MQTT protocol: it waits
+# until the console's button entity is available again (the bridge is online),
+# then presses it.
+#
+# Install:
+# 1. This file uses the scripts.yaml format: append it to the scripts.yaml of
+#    the Home Assistant configuration and reload the scripts (Developer tools
+#    -> YAML -> Scripts). With the UI editor instead (Settings -> Automations &
+#    scenes -> Scripts -> Add script -> Edit in YAML), paste the content of the
+#    "pctrl_grant_bonus:" block (unindented) and keep the script id
+#    pctrl_grant_bonus, so that the entity is script.pctrl_grant_bonus.
+# 2. It is used by ha/extra-time-request.yaml (notification buttons). It can
+#    also be called from a dashboard button:
+#      tap_action:
+#        action: perform-action
+#        perform_action: script.turn_on
+#        target:
+#          entity_id: script.pctrl_grant_bonus
+#        data:
+#          variables:
+#            uid: "1234_5678"
+#            minutes: 30
+#
+# Fields:
+# - uid:     account UID, as in the entity ids ("1234_5678") or as in the
+#            request attributes ("1234:5678"); both forms are accepted.
+# - minutes: 15, 30 or 60 (the three bonus buttons of the bridge).
+# - wait:    how long to wait for the console to come back online
+#            (default 2 hours). After that the grant is dropped.
+#
+# The bonus is stored for the current day by the console: a grant pressed
+# after midnight applies to the new day.
+
+pctrl_grant_bonus:
+  alias: Parental control - grant extra time
+  description: Press the bonus button of a console user, waiting for the console to be online.
+  mode: queued
+  max: 10
+  fields:
+    uid:
+      description: Account UID of the child (1234_5678 or 1234:5678)
+      required: true
+      example: "1234_5678"
+      selector:
+        text:
+    minutes:
+      description: Bonus minutes (15, 30 or 60)
+      required: true
+      default: 15
+      selector:
+        select:
+          options: ["15", "30", "60"]
+    wait:
+      description: Maximum time to wait for the console to come back online
+      default: "02:00:00"
+      selector:
+        duration:
+  variables:
+    uid_id: "{{ uid | string | regex_replace('[^A-Za-z0-9_]', '_') | lower }}"
+    suffix: "{{ {15: '', 30: '_30', 60: '_60'}.get(minutes | int, 'invalid') }}"
+    button: "button.pctrl_{{ uid_id }}_bonus_add{{ suffix }}"
+    timeout: "{{ wait | default('02:00:00', true) }}"
+  sequence:
+    # Stop on an invalid amount or an unknown user. A button that was never
+    # pressed has the state "unknown", so the entity existence is checked
+    # with expand() instead of its state.
+    - condition: template
+      value_template: "{{ suffix != 'invalid' and (expand(button) | count) > 0 }}"
+    - if:
+        - condition: template
+          value_template: "{{ states(button) == 'unavailable' }}"
+      then:
+        - wait_template: "{{ states(button) != 'unavailable' }}"
+          timeout: "{{ timeout }}"
+          continue_on_timeout: false
+        # Let the bridge finish its reconnection (discovery and state publish)
+        - delay: "00:00:05"
+    - action: button.press
+      target:
+        entity_id: "{{ button }}"

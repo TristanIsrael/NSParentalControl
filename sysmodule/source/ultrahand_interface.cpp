@@ -20,6 +20,7 @@
 #include <ctime>
 #include <cstring>
 #include <format>
+#include <mutex>
 #include <sstream>
 #include <switch.h>
 #include "logger.h"
@@ -31,12 +32,21 @@ using namespace alefbet::pctrl::i18n;
 const char* FLAGPATH = "/config/ultrahand/flags/NOTIFICATIONS.flag";
 static FsFileSystem sdmc;
 
+namespace {
+    /*! @brief Serialises the notification writer: it is called by the monitor
+     * thread and by the Home Assistant bridge thread, and the SD card handle
+     * above is shared. */
+    std::mutex g_writeNotificationMutex;
+}
+
 /*! @brief Writes a notification JSON file for Ultrahand to display.
  * @param message The notification text message.
  * @param fontSize The font size for the notification.
  * @param priority The priority level of the notification. */
 void UltraHandInterface::writeNotification(const std::string& message, int fontSize, int priority) 
 {    
+    std::lock_guard<std::mutex> lock(g_writeNotificationMutex);
+
     if(!R_SUCCEEDED(fsOpenSdCardFileSystem(&sdmc))) {
         logError("[Ultrahand] Could not open SD Card\n");
         return;

@@ -109,6 +109,18 @@ namespace alefbet::pctrl {
         u16 getDailyLimitForUser(const std::string& userId);
         void setDailyLimitForUser(const std::string& userId, u16 limit_in_minutes);
 
+        // Users management
+        std::vector<structs::UserData> getUsersList();
+
+        // Enabled state management
+        bool isEnabled();
+        void setEnabled(bool enabled);
+
+        // Bonus time management (extra minutes granted for the current day)
+        u16 getBonusTimeForUser(const std::string& userId);
+        void addBonusTimeForUser(const std::string& userId, u16 minutes);
+        u16 getEffectiveDailyLimit(const std::string& userId);
+
         // Bed time management
         u16 getBedtime(const std::string& userId);
         void setBedtime(const std::string& userId, u16 bedtime_in_minutes);

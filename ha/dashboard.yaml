@@ -1,0 +1,114 @@
+# Home Assistant dashboard for NS Parental Control.
+#
+# Replace 1234_5678 by the account UID of each user: it is the identifier used in
+# the entity ids (sensor.pctrl_1234_5678_used, ...). The UID is visible in the
+# entity list of the MQTT device, or in the logs of the console.
+#
+# Paste this view in a dashboard (Edit dashboard -> Raw configuration editor) or
+# keep it as a separate YAML dashboard.
+
+title: Parental Control
+views:
+  - title: Parental Control
+    path: parental-control
+    icon: mdi:shield-home
+    cards:
+      - type: entities
+        title: Console
+        entities:
+          - entity: switch.pctrl_enabled
+            name: Parental control
+          - entity: sensor.pctrl_current_user
+            name: Current user
+          - entity: sensor.pctrl_running_game
+            name: Running game
+          - entity: binary_sensor.pctrl_remote_management
+            name: Remote settings
+          - entity: sensor.pctrl_version
+            name: Version
+
+      # Extra time request: one global request at a time, 30-minute lifetime.
+      - type: entities
+        title: Extra time request
+        entities:
+          - entity: binary_sensor.pctrl_extra_time_request
+            name: Requested
+            secondary_info: last-changed
+
+      - type: conditional
+        conditions:
+          - entity: binary_sensor.pctrl_extra_time_request
+            state: "on"
+        card:
+          type: entities
+          title: Pending request
+          entities:
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: nickname
+              name: User
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: pending_minutes
+              name: Requested
+              suffix: min ago
+            - type: attribute
+              entity: binary_sensor.pctrl_extra_time_request
+              attribute: remaining_minutes
+              name: Remaining today
+              suffix: min
+            - entity: button.pctrl_extra_time_dismiss
+              name: Dismiss request
+
+      - type: vertical-stack
+        title: Luis
+        cards:
+          - type: gauge
+            name: Used today
+            entity: sensor.pctrl_1234_5678_used
+            min: 0
+            max: 180
+            severity:
+              green: 0
+              yellow: 90
+              red: 150
+          - type: entities
+            entities:
+              - entity: sensor.pctrl_1234_5678_remaining
+                name: Remaining
+              - entity: sensor.pctrl_1234_5678_bonus
+                name: Bonus today
+              - entity: number.pctrl_1234_5678_limit
+                name: Daily limit
+              - entity: time.pctrl_1234_5678_start
+                name: Play from
+              - entity: time.pctrl_1234_5678_bedtime
+                name: Bed time
+          - type: horizontal-stack
+            cards:
+              - type: button
+                name: +15 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add
+              - type: button
+                name: +30 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add_30
+              - type: button
+                name: +60 min
+                icon: mdi:timer-plus
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.pctrl_1234_5678_bonus_add_60
+
+      # Copy the block above for each additional user.

@@ -205,6 +205,57 @@ void MainMenuPanel::rebuildUI() {
             auto entryNextDeadline = new tsl::elm::ListItem(tr("Remaining: ") +(hoursPart.count() > 0 ? std::to_string(hoursPart.count()) + tr("h") + " " : "") +std::to_string(minutesPart.count()) +" " + tr("mn"));
             rootList_->addItem(entryNextDeadline);
         }
+
+        // Extra time request: available to the child without the admin PIN.
+        // It is only useful when the parental control is enabled and Home
+        // Assistant can publish and answer it: the entry is hidden otherwise.
+        const u32 bridgeStatus = ipc::getBridgeStatus();
+        const bool bridgeEnabled = (bridgeStatus & 0x01) != 0;
+        const bool remoteAllowed = (bridgeStatus & 0x02) != 0;
+
+        if(!getAppContext().is_enabled || !bridgeEnabled) {
+            logDebug("Extra time request hidden: parental control or bridge disabled\n");
+        } else if(!remoteAllowed) {
+            rootList_->addItem(new tsl::elm::ListItem(tr("Request extra time"), tr("Remote settings are blocked")));
+        } else {
+            const auto requestStatus = ipc::getExtraTimeRequestStatus();
+            if(requestStatus.pending != 0) {
+                rootList_->addItem(new tsl::elm::ListItem(tr("Request extra time"), tr("Waiting for approval")));
+            } else {
+                auto entryRequestExtraTime = new tsl::elm::ListItem(tr("Request extra time"));
+                rootList_->addItem(entryRequestExtraTime);
+                entryRequestExtraTime->setClickListener([entryRequestExtraTime](u64 keys) -> bool {
+                    if(!(keys & HidNpadButton_A)) {
+                        return false;
+                    }
+
+                    const auto result = ipc::requestExtraTime();
+                    switch(result.result) {
+                        case 0:
+                        case 1:
+                            entryRequestExtraTime->setValue(tr("Waiting for approval"));
+                            break;
+                        case 2:
+                            entryRequestExtraTime->setValue(tr("No user / app started"));
+                            break;
+                        case 3:
+                            entryRequestExtraTime->setValue(tr("Home Assistant is not available"));
+                            break;
+                        case 4:
+                            entryRequestExtraTime->setValue(tr("Remote settings are blocked"));
+                            break;
+                        case 5:
+                            entryRequestExtraTime->setValue(tr("Parental control is disabled"));
+                            break;
+                        default:
+                            entryRequestExtraTime->setValue(tr("Unavailable"));
+                            break;
+                    }
+
+                    return true;
+                });
+            }
+        }
     } else {
         rootList_->addItem(new tsl::elm::ListItem(tr("No user / app started")));
     }            

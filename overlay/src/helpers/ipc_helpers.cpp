@@ -159,7 +159,7 @@ namespace alefbet::pctrl::ipc {
             
             char _uid[40] = {0};
             std::memcpy(_uid, uid.data(), uid.length());
-            logDebug("Query usage time for uid %i\n", _uid);
+            logDebug("Query usage time for uid %s\n", _uid);
             res = serviceDispatchInOut(&service, (u32)Ipc::Command::GetUserUsageTime, _uid, usageTime);
         }
 
@@ -221,7 +221,6 @@ namespace alefbet::pctrl::ipc {
         }
 
         pin = std::to_string(keys[0]) +"," +std::to_string(keys[1]) +"," +std::to_string(keys[2]) +"," +std::to_string(keys[3]);
-        logDebug("[IPC] Encoded PIN is %s", pin.c_str());
 
         return pin;
     }
@@ -248,7 +247,6 @@ namespace alefbet::pctrl::ipc {
             pin[0], pin[1], pin[2], pin[3]
         };        
 
-        logDebug("PIN = %s\n", encodeAdminPin(pin).c_str());
         Result res = serviceDispatchInOut(&service, (u32)Ipc::Command::VerifyAdminPin, a_pin, verified);
 
         if(R_FAILED(res)) {
@@ -280,7 +278,6 @@ namespace alefbet::pctrl::ipc {
         u64 a_pin[4] = { 
             pin[0], pin[1], pin[2], pin[3]
         }; 
-        logDebug("PIN = %s\n", encodeAdminPin(pin).c_str());
         Result res = serviceDispatchIn(&service, (u32)Ipc::Command::SetAdminPin, a_pin);
 
         if(R_FAILED(res)) {
@@ -408,6 +405,102 @@ namespace alefbet::pctrl::ipc {
         }
 
         return true;
+    }
+
+    /*! @brief Gets the Home Assistant bridge state via IPC.
+     * @return A bitmask: bit 0 enabled, bit 1 remote management allowed, bit 2 connected. */
+    u32 getBridgeStatus() {
+        logDebug("[IPC] Getting bridge status\n");
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return 0;
+        }
+
+        u32 status = 0;
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::GetBridgeStatus, status);
+
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while getting the bridge status.\n");
+            return 0;
+        }
+
+        return status;
+    }
+
+    /*! @brief Enables or disables the remote settings (Home Assistant) via IPC.
+     * @param enabled Whether remote changes are allowed.
+     * @return true if successful, false otherwise. */
+    bool setRemoteManagement(bool enabled) {
+        logDebug("[IPC] Setting remote management %s\n", enabled ? "enabled" : "disabled");
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return false;
+        }
+
+        u8 value = enabled ? 1 : 0;
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchIn(&service, (u32)Ipc::Command::SetRemoteManagement, value);
+
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while changing the remote management state.\n");
+            return false;
+        }
+
+        return true;
+    }
+
+    /*! @brief Requests extra play time for the current user via IPC.
+     * @return The request status; result 0xFF when the IPC call failed. */
+    Ipc::ExtraTimeRequestStatus requestExtraTime() {
+        logInfo("[IPC] Requesting extra time\n");
+
+        Ipc::ExtraTimeRequestStatus status{0xFF, 0, 0};
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return status;
+        }
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::RequestExtraTime, status);
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while requesting extra time.\n");
+            status = Ipc::ExtraTimeRequestStatus{0xFF, 0, 0};
+            return status;
+        }
+
+        logDebug("[IPC] Extra time request result=%i, pending=%i, pending minutes=%i\n",
+                 status.result, status.pending, status.pendingMinutes);
+
+        return status;
+    }
+
+    /*! @brief Gets the pending extra time request state via IPC.
+     * @return The request status; result 0xFF when the IPC call failed. */
+    Ipc::ExtraTimeRequestStatus getExtraTimeRequestStatus() {
+        logDebug("[IPC] Getting extra time request status\n");
+
+        Ipc::ExtraTimeRequestStatus status{0xFF, 0, 0};
+
+        if(!isAvailable()) {
+            logError("[IPC] service not available\n");
+            return status;
+        }
+
+        auto& service = getAppContext().pctrl_service;
+        Result res = serviceDispatchOut(&service, (u32)Ipc::Command::GetExtraTimeRequestStatus, status);
+        if(R_FAILED(res)) {
+            logError("[IPC] An error occured while getting the extra time request status.\n");
+            status = Ipc::ExtraTimeRequestStatus{0xFF, 0, 0};
+            return status;
+        }
+
+        return status;
     }
 
     /*! @brief Gets the current enabled state of the service via IPC.

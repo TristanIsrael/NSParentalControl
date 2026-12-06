@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace Ipc {
@@ -37,8 +38,25 @@ namespace Ipc {
         GetBedtime,                 /*! Gets the bed time for a user */
         SetGameStartTime,           /*! Sets the earliest allowed play time for a user */
         GetGameStartTime,           /*! Gets the earliest allowed play time for a user */
-        GetAdjustedCurrentTime      /*! Gets the current time adjusted for time jumps */
+        GetAdjustedCurrentTime,     /*! Gets the current time adjusted for time jumps */
+        GetBridgeStatus,            /*! Returns the Home Assistant bridge state: bit 0 enabled, bit 1 remote management allowed, bit 2 connected. */
+        SetRemoteManagement,        /*! Enables or disables the remote settings (Home Assistant). Argument: u8 (0 or 1). */
+        RequestExtraTime,           /*! Requests more play time for the current user. Reply: ExtraTimeRequestStatus. */
+        GetExtraTimeRequestStatus   /*! Returns the pending extra time request. Reply: ExtraTimeRequestStatus. */
     };
+
+
+    /*! @brief Reply of the extra time request commands (RequestExtraTime, GetExtraTimeRequestStatus).
+     *
+     * Both Command.hpp files must keep this structure identical: it is copied
+     * as-is into the IPC reply buffer.
+     */
+    struct ExtraTimeRequestStatus {
+        std::uint8_t result;          ///< 0 Ok, 1 already pending, 2 no user/game, 3 bridge unavailable,
+                                      ///< 4 remote settings blocked, 5 parental control disabled, 6 internal error/clock.
+        std::uint8_t pending;         ///< 1 when a request is pending.
+        std::uint16_t pendingMinutes; ///< Minutes since the request (0 when none).
+    } __attribute__((packed));
 
 
     std::string commandToString(const Command& cmd) {
@@ -77,6 +95,10 @@ namespace Ipc {
             case Command::SetGameStartTime: return "SetGameStartTime";
             case Command::GetGameStartTime: return "GetGameStartTime";
             case Command::GetAdjustedCurrentTime: return "GetAdjustedCurrentTime";
+            case Command::GetBridgeStatus: return "GetBridgeStatus";
+            case Command::SetRemoteManagement: return "SetRemoteManagement";
+            case Command::RequestExtraTime: return "RequestExtraTime";
+            case Command::GetExtraTimeRequestStatus: return "GetExtraTimeRequestStatus";
             default: return "Unknown";
         }
     };

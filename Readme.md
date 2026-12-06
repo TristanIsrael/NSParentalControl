@@ -14,6 +14,9 @@ It can be used freely.
 
 The user manual can be found [here](docs/manual.md).
 
+For a local snapshot of the project goals, current status, known risks and next
+steps, see [PROJECT_STATUS.txt](PROJECT_STATUS.txt).
+
 ## Dependencies
 
 **Needs a CFW (Atmosphère).**
@@ -58,6 +61,7 @@ Parental control has the following features:
 - When the time is out, the system is blocked (since 1.0)
 - Be notified every 15 minutes and every minute in the last 5 minutes (since 1.2)
 - Get usage history (since 1.2)
+- Request extra play time from the console; the request is notified in Home Assistant (since 2.6)
 
 **Administrator** (protected by a PIN code)
 - Define a PIN to protect setup access - *default PIN is A A A A* (since 1.0)
@@ -66,11 +70,24 @@ Parental control has the following features:
 - Block some games per user (since 2.4)
 - Choose the log level between Debug and Information (since 1.2)
 - Define individual limits (since 1.3)
+- Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5; Home Assistant 2026.5 or later is required for the bed time and play start `time` entities)
+- Grant extra play time for the day from Home Assistant (since 2.5), in 15, 30 or 60-minute blocks and dismiss requests (since 2.6), directly from the phone notification (since 2.6.1)
 - Define bed time (since 2.1)
 - Define the playtime window: earliest allowed play time and bed time (since 2.2)
 
 **All users**
 - Interface and notifications are shown in the console language (English and French, since 2.3)
+
+To set up remote play-time grants from Home Assistant, follow the
+[quick start](docs/quick-start-home-assistant.md).
+
+The MQTT bridge is a standard MQTT client: Home Assistant is not required. Any
+MQTT client can read the state and apply the same commands (see the
+[MQTT API](docs/mqtt-api.md)), and a standalone
+[MQTT dashboard](tools/mqtt-dashboard.html) is provided for setups without Home
+Assistant. Notifications without Home Assistant are covered in the
+[notification guide](docs/notifications.md) (ntfy/Telegram through a Node-RED
+relay).
 
 ## Coming features
 
@@ -125,7 +142,9 @@ Libraries linked or code reused:
 
 2. Download the latest release from [GitHub](https://github.com/TristanIsrael/NSParentalControl/releases/latest).
 
-**The sysmodule is provided as a ZIP file which can be directly unzipped in the folder `/atmosphere/contents/`**
+**The release is a ZIP file whose entries are relative to the root of the SD
+card (`atmosphere/...`, `switch/...`, `config/...`). Unzip it at the root of the
+SD card, not inside `/atmosphere/contents/`.**
 
 Here are the files and their destination:
 
@@ -158,6 +177,7 @@ The sysmodule and the overlay share a common database file.
 ### Pre-requisites for build
 
 - A development computer (Linux) with the devkitPro **devkitA64** toolchain and **libnx** (the Switch homebrew SDK) installed — see below.
+- Python 3 for the release packaging script (`scripts/package.py`).
 - The Switch targets cannot be built without the devkitPro toolchain. The host unit tests (`make -C tests`) are the exception: they only need a standard C++20 compiler (e.g. `g++`) and no Switch SDK.
 
 ### Installing the build environment (devkitPro + libnx)
@@ -198,6 +218,19 @@ Go to the directory `NSParentalControl/overlay`.
 Run the command `$ make`. At the end of the compilation process, the directory contains a file name `parental_control.ovl`. 
 
 Copy this file in the directory `/switch/.overlays/` in the SD card of the Switch.
+
+### Build the release package
+
+Once the sysmodule and the overlay are built, create the release archive with:
+
+    python3 scripts/package.py
+
+The script writes `dist/NSParentalControl-<version>-HA.zip` and the matching
+`dist/` tree. The ZIP entries always use `/` as separator (also when the script
+runs on Windows), contain `INSTALL.txt`, the sysmodule, the overlay and the
+disabled `bridge.json.example` template (never the live `bridge.json`, so an
+upgrade cannot overwrite an existing Home Assistant configuration). Use
+`--help` for the optional source/output paths.
 
 ### Auto-start Parental Control
 

@@ -1,0 +1,295 @@
+[
+  {
+    "id": "f1e2d3c4b5a69788",
+    "type": "tab",
+    "label": "Extra time request -> ntfy",
+    "disabled": false,
+    "info": "Extra time request notifications over ntfy. Notification-only; see docs/notifications.md.",
+    "env": []
+  },
+  {
+    "id": "c000000000000001",
+    "type": "comment",
+    "z": "f1e2d3c4b5a69788",
+    "name": "Setup",
+    "info": "## Extra time request -> ntfy\n\n**Notification-only by default.** The approval itself stays in the dashboard or\nin Home Assistant.\n\n1. Open the **pctrl broker** configuration node: set the LAN address and the\n   `pctrl-relay` account in the **Security** tab. Do not use the console\n   account.\n2. Set the `NTFY_URL` environment variable, for example\n   `https://ntfy.sh/REPLACE_ME` (replace it with a long random topic).\n3. Deploy, then select **Request extra time** on the console.\n\nOptional variables:\n\n- `NTFY_TOKEN`: access token for a protected ntfy topic.\n- `DASHBOARD_URL`: URL opened when the notification is tapped (`Click`).\n\nThe HTTP request node has no URL: the function sets it from `NTFY_URL` and\nrefuses to send while it is missing or still contains `REPLACE_ME`.",
+    "x": 140,
+    "y": 40,
+    "w": 880,
+    "h": 160,
+    "wires": []
+  },
+  {
+    "id": "b000000000000001",
+    "type": "mqtt-broker",
+    "name": "pctrl broker (EDIT: LAN address + relay account)",
+    "broker": "192.168.1.10",
+    "port": "1883",
+    "clientid": "node-red-pctrl",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "a000000000000001",
+    "type": "mqtt in",
+    "z": "f1e2d3c4b5a69788",
+    "name": "extra_time_request (ON/OFF)",
+    "topic": "pctrl/state/extra_time_request",
+    "qos": "0",
+    "datatype": "auto-detect",
+    "broker": "b000000000000001",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 180,
+    "y": 250,
+    "wires": [
+      [
+        "a000000000000003"
+      ]
+    ]
+  },
+  {
+    "id": "a000000000000002",
+    "type": "mqtt in",
+    "z": "f1e2d3c4b5a69788",
+    "name": "extra_time_request attributes (JSON)",
+    "topic": "pctrl/state/extra_time_request/attributes",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "b000000000000001",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 180,
+    "y": 350,
+    "wires": [
+      [
+        "a000000000000003"
+      ]
+    ]
+  },
+  {
+    "id": "a000000000000003",
+    "type": "join",
+    "z": "f1e2d3c4b5a69788",
+    "name": "state + attributes (2 s window)",
+    "mode": "custom",
+    "build": "object",
+    "property": "payload",
+    "propertyType": "msg",
+    "key": "topic",
+    "joiner": "\\n",
+    "joinerType": "str",
+    "accumulate": false,
+    "timeout": "2",
+    "count": "",
+    "reduceRight": false,
+    "x": 470,
+    "y": 300,
+    "wires": [
+      [
+        "a000000000000004"
+      ]
+    ]
+  },
+  {
+    "id": "a000000000000004",
+    "type": "function",
+    "z": "f1e2d3c4b5a69788",
+    "name": "Build ntfy notification",
+    "func": "// The join node merges the two retained topics into one object keyed by topic:\n//   { \"pctrl/state/extra_time_request\": \"ON\",\n//     \"pctrl/state/extra_time_request/attributes\": { ... } }\n//\n// The topic suffix is matched instead of the full topic, so a different\n// base_topic only requires editing the two MQTT input nodes.\nif (!msg.payload || typeof msg.payload !== \"object\") {\n    return null;\n}\n\nlet state;\nlet attrs;\nfor (const [topic, value] of Object.entries(msg.payload)) {\n    if (topic.endsWith(\"/state/extra_time_request\")) {\n        state = value;\n    } else if (topic.endsWith(\"/state/extra_time_request/attributes\")) {\n        attrs = value;\n    }\n}\n\n// Notify only when the ON transition and its attributes were published\n// together. The bridge republishes the attributes every minute\n// (pending_minutes changes), so an attributes-only update must not notify\n// again.\nif (state !== \"ON\" || !attrs || !attrs.uid) {\n    return null;\n}\n\n// The HTTP request node has no URL on purpose: the URL comes from the\n// environment, and a placeholder is refused so an imported flow cannot post\n// family data to a public topic by accident.\nconst ntfyUrl = env.get(\"NTFY_URL\") || \"\";\nif (ntfyUrl === \"\" || ntfyUrl.indexOf(\"REPLACE_ME\") !== -1) {\n    node.warn(\"Set NTFY_URL, e.g. https://ntfy.sh/your-random-topic\");\n    return null;\n}\n\nconst nickname = attrs.nickname || attrs.uid;\nmsg.url = ntfyUrl;\nmsg.headers = {\n    \"Title\": \"Extra time requested\",\n    \"Priority\": \"high\",\n    \"Tags\": \"alarm_clock,family\",\n    \"Content-Type\": \"text/plain; charset=utf-8\"\n};\nmsg.payload = [\n    nickname + \" (\" + attrs.uid + \") asks for more play time.\",\n    \"\",\n    \"Requested \" + attrs.pending_minutes + \" min ago.\",\n    \"Remaining today: \" + attrs.remaining_minutes + \" min.\",\n    \"\",\n    \"Grant +15, +30 or +60 minutes, or dismiss the request, from the dashboard.\",\n    \"The request expires 30 minutes after it was made.\"\n].join(\"\\n\");\n\nif (env.get(\"NTFY_TOKEN\")) {\n    msg.headers[\"Authorization\"] = \"Bearer \" + env.get(\"NTFY_TOKEN\");\n}\nif (env.get(\"DASHBOARD_URL\")) {\n    msg.headers[\"Click\"] = env.get(\"DASHBOARD_URL\");\n}\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 750,
+    "y": 300,
+    "wires": [
+      [
+        "a000000000000005",
+        "a000000000000006"
+      ]
+    ]
+  },
+  {
+    "id": "a000000000000005",
+    "type": "http request",
+    "z": "f1e2d3c4b5a69788",
+    "name": "ntfy POST (URL from NTFY_URL)",
+    "method": "POST",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 1040,
+    "y": 250,
+    "wires": [
+      [
+        "a000000000000007"
+      ]
+    ]
+  },
+  {
+    "id": "a000000000000006",
+    "type": "debug",
+    "z": "f1e2d3c4b5a69788",
+    "name": "Notification text",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1030,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "a000000000000007",
+    "type": "debug",
+    "z": "f1e2d3c4b5a69788",
+    "name": "ntfy response",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1230,
+    "y": 250,
+    "wires": []
+  },
+  {
+    "id": "c000000000000002",
+    "type": "comment",
+    "z": "f1e2d3c4b5a69788",
+    "name": "How it works",
+    "info": "## How it works\n\n- `pctrl/state/extra_time_request` publishes `ON` / `OFF` (retained, QoS 0).\n- `pctrl/state/extra_time_request/attributes` publishes the details (retained,\n  QoS 0): `uid`, `nickname`, `pending_minutes`, `remaining_minutes`.\n- The **join** node pairs both topics in a 2-second window.\n- The function only continues on `ON` with a `uid`. An attributes-only update\n  (`pending_minutes` changes every minute) is ignored, so the phone is not\n  notified every minute.\n- When a new request replaces an expired one, the bridge publishes `OFF` first;\n  the join keeps the latest value for each topic.\n\nGranting and dismissing are **not** done here. Use the dashboard or Home\nAssistant (`+15`, `+30`, `+60`, `Dismiss`). The disabled OPTIONAL branch below\nshows how to add buttons to the notification.",
+    "x": 140,
+    "y": 470,
+    "w": 880,
+    "h": 170,
+    "wires": []
+  },
+  {
+    "id": "c000000000000003",
+    "type": "comment",
+    "z": "f1e2d3c4b5a69788",
+    "name": "OPTIONAL: approve from the notification",
+    "info": "## OPTIONAL: approve from the notification (disabled)\n\nEnable the three OPTIONAL nodes only after setting the environment variables:\n\n- `PCTRL_TOKEN`: the bridge token from `bridge.json` (never in a notification)\n- `PCTRL_RELAY_TOKEN`: a separate token checked by this endpoint\n\nEndpoint: `POST /pctrl/extra-time`\n\n- `?action=bonus&uid=1234%3A5678&minutes=15`\n- `?action=dismiss`\n- Header: `Authorization: Bearer <PCTRL_RELAY_TOKEN>`\n\nThe endpoint validates the action, the UID (`high:low`) and the minutes\n(15, 30 or 60). It publishes `pctrl/cmd/...` at QoS 0 with no retain flag. Keep\nit on the LAN or a VPN: do not expose port 1880 to the Internet.\n\nFor ntfy, the `http` action is executed by the phone, so the phone must reach\nthe relay. The relay token is visible in the notification: use this only with a\nself-hosted ntfy and a dedicated relay token, never with the public `ntfy.sh`\nand never with the bridge token. For Telegram, use an inline keyboard callback\nand keep the bridge token in the relay.\n\nSee `docs/notifications.md` for the `Actions` header, the Telegram variant and\nthe security trade-offs.",
+    "x": 140,
+    "y": 710,
+    "w": 880,
+    "h": 190,
+    "wires": []
+  },
+  {
+    "id": "a000000000000011",
+    "type": "http in",
+    "z": "f1e2d3c4b5a69788",
+    "name": "OPTIONAL: approval endpoint",
+    "url": "/pctrl/extra-time",
+    "method": "post",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "x": 190,
+    "y": 960,
+    "wires": [
+      [
+        "a000000000000012"
+      ]
+    ],
+    "disabled": true
+  },
+  {
+    "id": "a000000000000012",
+    "type": "function",
+    "z": "f1e2d3c4b5a69788",
+    "name": "OPTIONAL: authorize + build command",
+    "func": "// OPTIONAL approval endpoint, disabled by default.\n//\n// Enable this function, the OPTIONAL http in node and the OPTIONAL mqtt out\n// node only after setting:\n//   PCTRL_TOKEN       - the bridge token from bridge.json (never in a notification)\n//   PCTRL_RELAY_TOKEN - a separate token checked by this endpoint\n//\n// The endpoint only publishes the two documented extra time commands. It cannot\n// change a limit, a bed time, the play start or the admin PIN.\n\nfunction respond(statusCode, body, command) {\n    msg.statusCode = statusCode;\n    msg.headers = { \"Content-Type\": \"application/json\" };\n    msg.payload = body;\n    return [msg, command || null];\n}\n\nconst expected = env.get(\"PCTRL_RELAY_TOKEN\") || \"\";\nif (expected === \"\" || expected.indexOf(\"REPLACE\") !== -1) {\n    return respond(503, { error: \"PCTRL_RELAY_TOKEN is missing or invalid\" }, null);\n}\n\nconst provided = String(msg.req.headers.authorization || \"\").replace(/^Bearer\\s+/i, \"\");\nif (provided !== expected) {\n    return respond(401, { error: \"unauthorized\" }, null);\n}\n\nconst bridgeToken = env.get(\"PCTRL_TOKEN\") || \"\";\nif (!/^[A-Za-z0-9._-]{16,128}$/.test(bridgeToken) || bridgeToken.indexOf(\"REPLACE\") !== -1) {\n    return respond(503, { error: \"PCTRL_TOKEN is missing or invalid\" }, null);\n}\n\nconst query = msg.req.query || {};\nconst action = String(query.action || \"\");\nconst uid = String(query.uid || \"\");\nconst minutes = Number(query.minutes || 0);\n\nif (action === \"dismiss\") {\n    return respond(200, { ok: true }, {\n        topic: \"pctrl/cmd/extra_time/dismiss\",\n        payload: JSON.stringify({ token: bridgeToken })\n    });\n}\n\nif (action === \"bonus\") {\n    if (!/^\\d+:\\d+$/.test(uid)) {\n        return respond(400, { error: \"uid must be the account UID (high:low)\" }, null);\n    }\n    if (minutes !== 15 && minutes !== 30 && minutes !== 60) {\n        return respond(400, { error: \"minutes must be 15, 30 or 60\" }, null);\n    }\n    return respond(200, { ok: true }, {\n        topic: \"pctrl/cmd/\" + uid + \"/bonus\",\n        payload: JSON.stringify({ token: bridgeToken, value: minutes })\n    });\n}\n\nreturn respond(400, { error: \"action must be bonus or dismiss\" }, null);",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 480,
+    "y": 960,
+    "wires": [
+      [
+        "a000000000000013"
+      ],
+      [
+        "a000000000000014"
+      ]
+    ],
+    "disabled": true
+  },
+  {
+    "id": "a000000000000013",
+    "type": "http response",
+    "z": "f1e2d3c4b5a69788",
+    "name": "OPTIONAL: approval response",
+    "statusCode": "",
+    "headers": {},
+    "x": 790,
+    "y": 900,
+    "wires": []
+  },
+  {
+    "id": "a000000000000014",
+    "type": "mqtt out",
+    "z": "f1e2d3c4b5a69788",
+    "name": "OPTIONAL: publish pctrl/cmd",
+    "topic": "",
+    "qos": "0",
+    "retain": "false",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "b000000000000001",
+    "x": 770,
+    "y": 1000,
+    "wires": [],
+    "disabled": true
+  }
+]

@@ -1,5 +1,140 @@
 # Changelog
 
+## Release 2.6.1
+
+### Sysmodule
+
+- `settings.bin` is now replaced atomically: the new content is written and
+  flushed into `settings.bin.tmp`, the current file becomes `settings.bin.bak`,
+  then the temporary file is renamed. A power loss during a save can no longer
+  lose the settings (PIN, limits, playtime window, blocked games). At start,
+  a missing, empty or damaged `settings.bin` is recovered from the temporary
+  file or the backup. The binary format is unchanged
+  (see `docs/database-binary-format.md`).
+
+### Home Assistant
+
+- The extra time request notification (`ha/extra-time-request.yaml`) now has
+  `+15 min`, `+30 min`, `+60 min` and `Dismiss` buttons: the parent answers
+  from the phone without opening the dashboard.
+- New script `ha/grant-bonus-script.yaml` (`script.pctrl_grant_bonus`): it
+  waits for the console to be online before pressing the bonus button, so a
+  grant made while the console sleeps is applied when it wakes up instead of
+  being lost (commands are QoS 0).
+- New step-by-step guide `docs/quick-start-home-assistant.md`.
+
+## Release 2.6.0
+
+### Sysmodule
+
+- New **extra time request**: a child can ask for more play time from the
+  overlay main menu (no PIN). The request is published to Home Assistant as one
+  global `binary_sensor.pctrl_extra_time_request` with the user, the nickname,
+  the age of the request and the remaining minutes as attributes. The parent
+  grants `+15`, `+30` or `+60` minutes per user, or dismisses the request with a
+  new global `button.pctrl_extra_time_dismiss`.
+- The request is kept in memory only, expires after 30 minutes and is limited
+  to one pending request at a time (no cooldown). A reboot drops it; the granted
+  bonus still uses the existing day-scoped setting and does not change the
+  bedtime or the earliest play time.
+- New notifications `Extra time requested - waiting for a parent`,
+  `Extra play time granted: ...` and `Extra time request dismissed`, translated
+  in French and Simplified Chinese.
+- New IPC commands `RequestExtraTime` and `GetExtraTimeRequestStatus` (the enum
+  and the packed reply structure are kept identical in both `Command.hpp`).
+- `Bridge::requestStateRefresh()` publishes a new request immediately instead of
+  waiting for the next state interval; disabling the parental control drops any
+  pending request.
+
+### Overlay
+
+- New `Request extra time` entry in the main menu while a game is running (no
+  PIN). It shows `Waiting for approval` while a request is pending and explains
+  why the request cannot be made (remote settings blocked, Home Assistant
+  unavailable, parental control disabled).
+- French and Simplified Chinese translations for the new strings.
+
+### Home Assistant
+
+- Extra time request sensor, dismiss button, `+30`/`+60` minute buttons, example
+  automation (`ha/extra-time-request.yaml`) and an updated dashboard.
+
+### Tools
+
+- New `docs/mqtt-api.md` documents the MQTT bridge independently of Home
+  Assistant, with `tools/mosquitto-websocket.conf` as a commented broker
+  configuration.
+- New standalone `tools/mqtt-dashboard.html` (MQTT.js vendored) for setups
+  without Home Assistant: user discovery, limits, playtime window, extra-time
+  approval and dismiss.
+- New `docs/notifications.md` and `node-red/extra-time-request.json` describe and
+  implement ntfy/Telegram notifications through a Node-RED relay.
+
+## Release 2.5.1
+
+### Sysmodule
+
+- Home Assistant bridge hardening:
+  - The command token must now be 16 to 128 characters from `A-Z a-z 0-9 . _ -`.
+    A missing or invalid token keeps the bridge read-only: only the sensors are
+    published and every command is rejected, so the discovery payload never
+    contains an empty or broken command template. The public example values are
+    rejected.
+  - Command values are parsed strictly. A non-numeric limit such as `"abc"` is
+    rejected instead of becoming `0` (which blocked the user), and `enabled`
+    only accepts `0`/`1`, `true`/`false` and `ON`/`OFF` (as number, boolean or
+    string). Times must be exactly `HH:MM` or `HH:MM:SS`.
+  - A user removed from the console is now actually removed from Home Assistant:
+    the bridge publishes the component removal form (platform only) required by
+    MQTT device discovery before omitting the component.
+  - The old availability topic receives a retained `offline` message when the
+    bridge is disabled or its `base_topic` changes. A changed discovery prefix
+    clears the previous retained discovery topic.
+  - Broker connection failures are logged when the state changes and then at
+    most every 5 minutes; the 5 second reconnection retry is unchanged.
+  - The bridge thread stack is reduced from 384 KB to 64 KB. The application
+    control data (~145 KB) is now read from the heap, with a single buffer
+    serialised between the monitor, the IPC service and the bridge.
+- Fixed a cancelled screen timeout countdown disabling every later countdown
+  until the sysmodule restarted (`timeout_cancelled_` is reset when a new
+  countdown starts).
+- Fixed the application name error message passing a `std::string` to `%s`.
+- The admin PIN is no longer written to the sysmodule or overlay log at DEBUG
+  level (the default `A A A A` PIN is unchanged; change it from the overlay).
+- Fixed the documentation: the log file is `sysmodule.log`.
+
+### Tools
+
+- New `scripts/package.py`: builds the release ZIP and the `dist/` tree with
+  portable `/` paths, the fixed `INSTALL.txt` and the disabled
+  `bridge.json.example` template. The live `bridge.json` is never part of the
+  package, so upgrading cannot overwrite an existing Home Assistant
+  configuration. The GitHub Actions workflow uses it.
+
+## Release 2.5.0
+
+### Sysmodule
+
+- New optional **Home Assistant bridge**: the sysmodule can publish the state
+  (per-user usage, remaining time, limits, playtime window, current user, running
+  game) to a local MQTT broker and apply write commands from Home Assistant
+  (daily limit, bed time, play start, extra time, enabled). Disabled by default;
+  configured in `/config/parental_control/bridge.json`. See
+  `docs/home-assistant.md`
+- The bridge runs in its own thread and uses the same helpers as the overlay, so
+  the usage history, the storage format and the tamper protection are unchanged
+- Remote writes require both the console opt-in (`Admin → Remote settings`) and a
+  token; every change is notified on screen and logged
+- New `bonus_time_users` / `bonus_time_date` settings: extra minutes granted for
+  the current day only
+- New IPC commands `GetBridgeStatus` and `SetRemoteManagement` (the enum is kept
+  identical in both `Command.hpp`)
+
+### Overlay
+
+- New `Remote settings` switch in the Admin menu (only shown when the bridge is
+  configured): allows or blocks the changes coming from Home Assistant
+
 ## Release 2.4.1
 
 ### Sysmodule

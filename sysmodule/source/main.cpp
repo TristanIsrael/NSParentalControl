@@ -17,6 +17,7 @@
  */
 
 #include <switch.h>
+#include <switch/runtime/devices/fs_dev.h>
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -29,6 +30,7 @@
 #include "service.h"
 #include "monitor.h"
 #include "i18n/i18n.h"
+#include "bridge/bridge.h"
 
 using namespace alefbet::pctrl::logger;
 using namespace alefbet::pctrl::database::settings;
@@ -46,8 +48,17 @@ extern "C" {
     constexpr size_t ThreadMonitorStackRequiredSizeBytes = ams::util::AlignUp(128_KB, 128);
     constexpr size_t ThreadMonitorStackRequiredSizeAligned = ams::util::AlignUp(ThreadMonitorStackRequiredSizeBytes, ams::os::MemoryPageSize);
     
+    // The Home Assistant bridge only keeps small buffers on its stack: the
+    // bridge configuration file (8 KB), the MQTT receive buffer (2 KB) and the
+    // JSON parser. The application control data (~145 KB, NACP + icon) used for
+    // the running game name is allocated on the heap by helpers, so 64 KB is
+    // enough (previously 384 KB were reserved in BSS).
+    constexpr size_t ThreadBridgeStackRequiredSizeBytes = ams::util::AlignUp(64_KB, 128);
+    constexpr size_t ThreadBridgeStackRequiredSizeAligned = ams::util::AlignUp(ThreadBridgeStackRequiredSizeBytes, ams::os::MemoryPageSize);
+    
     alignas(ams::os::MemoryPageSize) constinit u8 g_thread_service_memory[ThreadServiceStackRequiredSizeAligned];
     alignas(ams::os::MemoryPageSize) constinit u8 g_thread_monitor_memory[ThreadMonitorStackRequiredSizeAligned];
+    alignas(ams::os::MemoryPageSize) constinit u8 g_thread_bridge_memory[ThreadBridgeStackRequiredSizeAligned];
 
     // Minimize fs resource usage
     u32 __nx_fsdev_direntry_cache_size = 1;
@@ -102,6 +113,12 @@ extern "C" {
         rc = fsInitialize();
         if (R_FAILED(rc))
             fatalThrow(MAKERESULT(Module_HomebrewLoader, 2));
+
+        // The default __appInit of libnx mounts the SD card on the "sdmc:" device
+        // right after fsInitialize(). This custom initialization replaces it, so
+        // the device is mounted here: the Home Assistant bridge reads its
+        // configuration with stdio (sdmc:/config/parental_control/bridge.json).
+        fsdevMountSdmc();
 
         
         if (hosversionAtLeast(16,0,0)) {
@@ -165,6 +182,10 @@ namespace alefbet::pctrl {
         monitor->loop();
     }
 
+    void startBridge(void* bridge) {
+        static_cast<alefbet::pctrl::bridge::Bridge*>(bridge)->loop();
+    }
+
 }
 
 int main(int argc, char **argv)
@@ -204,6 +225,9 @@ int main(int argc, char **argv)
     Ipc::Server* ipcServer = new Ipc::Server("pctrl");
     alefbet::pctrl::srv::Service* service = new alefbet::pctrl::srv::Service(ipcServer);    
 
+    alefbet::pctrl::bridge::Bridge* bridge = new alefbet::pctrl::bridge::Bridge();
+    service->setBridge(bridge);
+
     Thread threadIpc;
     rc = threadCreate(&threadIpc, alefbet::pctrl::startIpc, service, g_thread_service_memory, ThreadServiceStackRequiredSizeAligned, 0x2c, -2);               
     if(R_FAILED(rc)) {
@@ -232,6 +256,18 @@ int main(int argc, char **argv)
 
     // Start monitoring
     monitor->start(); 
+
+    Thread threadBridge;
+    rc = threadCreate(&threadBridge, alefbet::pctrl::startBridge, bridge, g_thread_bridge_memory, ThreadBridgeStackRequiredSizeAligned, 0x2c, -2);
+    if(R_FAILED(rc)) {
+        logError("Could not create the bridge thread, error %i:%i.\n", R_MODULE(rc), R_DESCRIPTION(rc));
+        return 6;
+    }
+    rc = threadStart(&threadBridge);
+    if(R_FAILED(rc)) {
+        logError("Could not start the bridge thread, error %i:%i.\n", R_MODULE(rc), R_DESCRIPTION(rc));
+        return 7;
+    }
 
     rc = threadWaitForExit(&threadIpc);
     if(R_FAILED(rc)) {

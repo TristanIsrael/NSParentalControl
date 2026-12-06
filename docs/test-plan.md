@@ -132,6 +132,9 @@ Test result codes: **PASS / FAIL / BLOCKED / NEEDS-CONFIRMATION**.
 | H2 | Start a game 10 minutes before reboot (inside the window), reboot, restart the game | The adjusted-time state is reset (E5): behavior follows the real clock |
 | H3 | Copy a `settings.bin` produced by v2.1 (no `game_start_users` key) to the console and reboot | Loads without error. Window disabled for all users. No crash, no data loss in the existing keys |
 | H4 | After H3, set a window for User A and reboot | `game_start_users` created with the `uid=minutes` format, other keys intact |
+| H5 | Change any setting (2.6.1+), then list `/config/parental_control/` | `settings.bin` and `settings.bin.bak` exist; no `settings.bin.tmp` is left |
+| H6 | Console off: delete `settings.bin` (keep `settings.bin.bak`), boot | Log `Settings recovered from /config/parental_control/settings.bin.bak`; the PIN and the limits of the previous save are back; `settings.bin` is recreated |
+| H7 | Console off: replace `settings.bin` with a 0-byte or truncated file, rename a valid copy to `settings.bin.tmp`, boot | The settings are recovered from `settings.bin.tmp` (log line), saved as `settings.bin`, and the temporary file is gone after the next save |
 
 ### I. Regression (existing features)
 
@@ -154,14 +157,67 @@ Test result codes: **PASS / FAIL / BLOCKED / NEEDS-CONFIRMATION**.
 | J4 | Unblock X for User A, launch X with User A | No block |
 | J5 | Block X for User A, reboot, reopen the panel | X is still `Blocked` for User A |
 
+### K. Home Assistant bridge (2.5)
+
+Setup used below: Mosquitto add-on, `bridge.json` with `enabled: true`,
+`remote_management: false`, the broker IPv4 address, a Mosquitto login and a
+token. See `docs/home-assistant.md`.
+
+| ID | Steps | Expected |
+|---|---|---|
+| K1 | No `bridge.json` (fresh install) | The log has no `[Bridge]` error loop; the console works exactly as before; no MQTT connection |
+| K2 | `enabled: true`, valid broker, console awake for 1 min | Broker log shows the client `switch-pctrl`; `pctrl/#` shows `online`, the discovery payload and the state topics (retained) |
+| K3 | Open Home Assistant → Devices & services → MQTT | A `Parental Control` device exists with one set of entities per console user |
+| K4 | Change `number.pctrl_<uid>_limit` with remote management `Blocked` | The value snaps back; the log shows `Remote management is disabled, command ignored` |
+| K5 | Admin → `Remote settings` → `Allowed`, then change the limit in Home Assistant | The limit is applied on the console (Admin → `Set limits`), a notification appears, the log shows `Daily limit of <user> changed remotely: X -> Y` |
+| K6 | Press `Add 15 minutes` for a user | The remaining time increases by 15 min; after a reboot the bonus is still there; the next day the bonus is 0 |
+| K7 | Set the bed time / play start from Home Assistant | The playtime window is applied (a game launched outside it is stopped) |
+| K8 | Toggle `switch.pctrl_enabled` from Home Assistant | The parental control is enabled/disabled on the console (Admin → `State`) |
+| K9 | Put the console to sleep | Entities become `offline`; when it wakes up the bridge reconnects within ~5 s and the state is published again |
+| K10 | Stop the broker for 10 min, then restart it | The console keeps enforcing the rules; the bridge retries every 5 s, logs the failure on the state change and then at most every 5 min; it reconnects and republishes the discovery and the state |
+| K11 | Send a command with a wrong token | Rejected, log `Command rejected ... invalid token`, no setting changed |
+| K12 | Add a new console user, wait one state interval | A new set of entities appears without restarting Home Assistant |
+| K13 | Set a short/invalid token (or the `CHANGE_ME` example), restart the sysmodule | The log reports the invalid token once; only the sensors are discovered; no limit/time/bonus/switch entity; every command is rejected |
+| K14 | Send `{"value":"abc"}` on a limit topic and on the enabled topic | Both are rejected with `invalid value`; the limit is not reset to 0 and the parental control state is unchanged. `{"value":"ON"}` / `{"value":"OFF"}` on the enabled topic are accepted |
+| K15 | Send `{"value":"21:30:00x"}` on a bedtime topic | Rejected with `invalid time`; the bed time is unchanged |
+| K16 | Remove a console user while the bridge is connected, wait one state interval | The user's entities disappear from Home Assistant (not only their state); log `Home Assistant discovery removal published` |
+| K17 | Change `base_topic` in `bridge.json`, wait for the reconnect | The old availability topic becomes retained `offline`; the new topic becomes `online`; no stale `online` remains |
+| K18 | Home Assistant older than 2026.5 | The `time` entities are absent; the sensors, limit and bonus button still work (see the requirement in `docs/home-assistant.md`) |
+
+### L. Extra time requests (2.6)
+
+Prerequisites: same `bridge.json` as section K with a valid token and
+`remote_management: true`, a game running with User A, the overlay main menu
+open (no PIN), Home Assistant connected.
+
+| ID | Steps | Expected |
+|---|---|---|
+| L1 | Overlay → `Request extra time` | Notification `Extra time requested - waiting for a parent`; the entry shows `Waiting for approval`; `binary_sensor.pctrl_extra_time_request` becomes `on`; attributes contain User A's UID, nickname, `pending_minutes` 0 and the remaining minutes |
+| L2 | Press `+15` for User A in Home Assistant | Bonus +15 min, remaining +15; the request becomes `off` with `{}` attributes; notification `Extra play time granted: 0h 15mn`; log `[Bridge] 15 bonus minutes granted remotely to ...` |
+| L3 | Repeat L1 then press `+30`, then L1 and `+60` | Same as L2 with the matching duration; the three buttons keep their 15/30/60 payloads |
+| L4 | Repeat L1 then press `Dismiss extra time request` | Request cleared, sensor `off`, notification `Extra time request dismissed`, no bonus added |
+| L5 | Repeat L1, wait 31 minutes without answering | Sensor back to `off` and attributes `{}`; the overlay entry is clickable again; a new request is accepted immediately (no cooldown) |
+| L6 | Request with User A, then (without answering) request again from the same or another user | The second request is refused (`Waiting for approval`, IPC result 1); only one request exists |
+| L7 | Set `enabled: false` in `bridge.json` (or rename the file), open the overlay with a game running | The `Request extra time` entry is hidden; a direct IPC request returns result 3; no request is published |
+| L8 | Admin → `Remote settings` → `Blocked`, open the overlay with a game running | The entry shows `Remote settings are blocked`; a direct IPC request returns result 4 |
+| L9 | Request, then reboot the console and reopen the overlay | The request is gone (memory only); no `on` state after the bridge reconnects; the previously granted bonus is still there |
+| L10 | Stop the broker, request extra time, then restart the broker | The request is kept in memory; the console keeps enforcing the rules; on reconnection the state topic/attributes are published and Home Assistant shows the request (if not expired) |
+| L11 | Request extra time, put the console to sleep, press `+15` while it sleeps, wake it | The command is not queued (QoS 0): no bonus is applied; the request expires after 30 min |
+| L12 | Set User A's bed time to the current time + 2 minutes, request and grant `+60` | The game is still closed at the bed time: the bonus only extends the daily limit, it does not move the playtime window |
+| L13 | Disable the parental control from the admin menu with the bridge enabled, then reopen the overlay with a game running | The `Request extra time` entry is hidden and nothing is published; a direct IPC request returns result 5 |
+| L14 | Use an invalid token, restart the sysmodule | The dismiss button is not discovered; a dismiss command is rejected with `invalid token`; the request sensor stays read-only |
+
+
 ## 4. Acceptance criteria
 
 The feature is accepted when:
 
 1. All tests of sections **A, B, C, E, F, G** are PASS.
 2. All tests of sections **D, H, I** are PASS, except items marked **NEEDS-CONFIRMATION** which must have an explicit maintainer decision recorded (and the behavior documented in `docs/playtime-window.md` accordingly).
-3. No regression in section I.
-4. `sysmodule.log` at DEBUG level shows consistent window/tamper lines for every blocked session (no missing log, no crash, no duplicated entries per minute).
+3. For the Home Assistant bridge, K1, K2, K3, K5, K6 and K10 are PASS; the others are PASS with a broker available.
+4. For the extra time requests, L1, L2, L4, L5, L6 and L12 are PASS; the others are PASS with a broker and a console available.
+5. No regression in section I.
+6. `sysmodule.log` at DEBUG level shows consistent window/tamper lines for every blocked session (no missing log, no crash, no duplicated entries per minute).
 
 ## 5. Known limitations to keep in mind
 
@@ -180,5 +236,9 @@ In addition to the on-device cases of sections 3–5, the logic is covered by co
 | `tests/command_test.cpp` | Host — `make -C tests` | IPC command contract: command count, first/last ordinals, `commandToString` covers every enumerator |
 | `tests/i18n_test.cpp` | Host — `make -C tests` | Translation module (sysmodule `i18n.{h,cpp}`): English/French strings, `%s` substitution, duration formatting in both languages, host fallback of `detectSystemLanguage()` |
 | `tests/switch_only_test.cpp` | Toolchain only — `make -C tests switch` (needs devkitPro, not run on the host) | Checks the libnx base types (`u8`/`u16`/`u32`/`u64`/`s32`/`s64`) have the target ABI sizes, and that the pure logic + command contract also build and run under the real AArch64 toolchain |
+| `tests/json_test.cpp` | Host — `make -C tests` | JSON writer/parser of the bridge: escaping, nested containers, unicode escapes incl. surrogate pairs, invalid/truncated input, depth and size limits |
+| `tests/mqtt_packet_test.cpp` | Host — `make -C tests` | MQTT 3.1.1 codec: remaining-length varint, exact CONNECT bytes, PUBLISH/SUBSCRIBE/PUBACK, round-trips, incomplete vs malformed packets |
+| `tests/bridge_payload_test.cpp` | Host — `make -C tests` | Discovery payload (valid JSON, one component per user, token template, escaped names), state topics, remaining time with bonus, command topic/payload decoding, token and range validation, extra time request sensor/attributes, global dismiss command and the +15/+30/+60 buttons |
+| `tests/extra_time_request_test.cpp` | Host — `make -C tests` | In-memory extra time request store: acceptance, one pending request, 30-minute expiry without cooldown, `clear` by UID, `clearAll`, `pendingMinutes` |
 
 The on-device **integration** tests — an IPC round-trip against the running service, `Monitor::loop` with real time/account, and actual game blocking — are the cases of sections 3–5 above. They require a console and cannot be compiled or run on the development host.

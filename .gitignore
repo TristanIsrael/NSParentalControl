@@ -56,3 +56,7 @@ build.nosync/
 *.npdm
 
 .DS_Store
+# generated packages
+dist/
+dist-tmp/
+

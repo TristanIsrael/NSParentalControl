@@ -41,6 +41,28 @@ The binary format was chosen over JSON for the following reasons:
 
 Entries are identified by the triplet `(uid, date, titleId)`. When an entry with the same triplet already exists, the new duration is **merged** into the existing entry rather than creating a new row.
 
+### Atomic save and recovery (since 2.6.1)
+
+The file format is unchanged; only the way the file is replaced changed, so
+that a power loss during a save cannot lose the settings:
+
+1. The whole content is written and flushed into `settings.bin.tmp` (a
+   leftover temporary file is deleted first).
+2. The current `settings.bin` is renamed to `settings.bin.bak` (the previous
+   backup is deleted).
+3. `settings.bin.tmp` is renamed to `settings.bin`.
+
+At load time, when `settings.bin` is missing, empty or cannot be parsed, the
+sysmodule tries `settings.bin.tmp` (the newest copy, written but not renamed)
+and then `settings.bin.bak`. A recovered copy is logged
+(`Settings recovered from ...`) and saved again as `settings.bin`. When the
+file is missing or empty and no copy can be used, the default settings are
+created as before. When the file is invalid and no copy can be used, the file
+is left untouched for inspection.
+
+The three files live in `/config/parental_control/`. Deleting
+`settings.bin.bak` is harmless; it is recreated at the next save.
+
 ### Binary Format
 
 #### Header (16 bytes)
@@ -147,6 +169,8 @@ Defined in `settings.h`:
 | `daily_limit_users` | STRING | Per-user daily limit in minutes (serialized per-user value)          |
 | `bedtime_users`     | STRING | Per-user bed time, end of the playtime window (serialized per-user value) |
 | `game_start_users`  | STRING | Per-user earliest allowed play time, start of the playtime window (serialized per-user value) |
+| `bonus_time_users`  | STRING | Per-user extra minutes granted for `bonus_time_date` (serialized per-user value) |
+| `bonus_time_date`   | STRING | Day (`YYYYMMDD`) the bonus was granted on; a bonus from another day is ignored |
 | `admin_pin`         | STRING | Admin PIN (may be encrypted)                                         |
 | `working_mode`      | INTEGER| 0=Info, 1=Blocking                                                   |
 | `show_remaining_time` | INTEGER | Display flag (0 or 1)                                              |
@@ -163,6 +187,8 @@ The keys ending in `_users` share a common serialization format: a single STRING
 - `value` depends on the key:
   - `daily_limit_users`: daily limit in minutes per day.
   - `bedtime_users` / `game_start_users`: time in minutes since midnight (0-1439).
+  - `bonus_time_users`: extra minutes granted for the day stored in `bonus_time_date`
+    (ignored when the date is not the current day).
 - A value of `0` means the bound is not set (disabled).
 
 See `docs/playtime-window.md` for the rules applied to the playtime window bounds.

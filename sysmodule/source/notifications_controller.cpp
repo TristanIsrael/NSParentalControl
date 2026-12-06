@@ -57,3 +57,25 @@ void NotificationsController::notifyRemainingSeconds(int remainingSeconds)
     UltraHandInterface::drawAttention();
     UltraHandInterface::writeNotification(message);
 }
+
+/*! @brief Sends an attention notification telling that the settings were changed remotely.
+ * @param message The (already translated) message to display. */
+void NotificationsController::notifyRemoteSettingsChanged(const std::string& message)
+{
+    UltraHandInterface::drawAttention();
+    UltraHandInterface::writeNotification(message);
+}
+
+/*! @brief Sends an attention notification telling that extra time was requested. */
+void NotificationsController::notifyExtraTimeRequested()
+{
+    UltraHandInterface::drawAttention();
+    UltraHandInterface::writeNotification(tr("Extra time requested - waiting for a parent"));
+}
+
+/*! @brief Sends an attention notification telling that the extra time request was dismissed. */
+void NotificationsController::notifyExtraTimeDismissed()
+{
+    UltraHandInterface::drawAttention();
+    UltraHandInterface::writeNotification(tr("Extra time request dismissed"));
+}

@@ -22,6 +22,7 @@
 #include <list>
 #include <switch.h>
 #include <chrono>
+#include "Command.hpp"
 #include "switch_helpers.h"
 
 using namespace alefbet::pctrl::helpers;
@@ -74,6 +75,14 @@ namespace alefbet::pctrl::ipc {
 
     bool isDebugLogEnabled();
     bool enableDebugLog(bool enable);
+
+    // Home Assistant bridge
+    u32 getBridgeStatus();
+    bool setRemoteManagement(bool enabled);
+
+    // Extra time request (Home Assistant bridge)
+    Ipc::ExtraTimeRequestStatus requestExtraTime();
+    Ipc::ExtraTimeRequestStatus getExtraTimeRequestStatus();
 
     std::string getVersion();    
 

@@ -1,5 +1,8 @@
 # Home Assistant integration
 
+A step-by-step checklist from a fresh console to granting play time from the
+phone is in [`quick-start-home-assistant.md`](quick-start-home-assistant.md).
+
 The sysmodule can publish the state of the parental control to a local
 [Home Assistant](https://www.home-assistant.io/) installation over MQTT, and
 accept commands from it (daily limits, playtime window, extra time, on/off).
@@ -240,11 +243,16 @@ more time", and the parent chooses the block to grant.
    `pctrl/state/extra_time_request` (`ON`) and
    `pctrl/state/extra_time_request/attributes`.
 3. Home Assistant shows `binary_sensor.pctrl_extra_time_request` as `on`. The
-   attributes identify the child and the remaining time. An automation such as
-   [`ha/extra-time-request.yaml`](../ha/extra-time-request.yaml) can notify the
-   parent phone.
-4. The parent grants time with the `+15`, `+30` or `+60` minutes button of that
-   user, or refuses the request with `Dismiss extra time request`.
+   attributes identify the child and the remaining time. The automation
+   [`ha/extra-time-request.yaml`](../ha/extra-time-request.yaml) sends an
+   actionable notification to the parent phone, with `+15 min`, `+30 min`,
+   `+60 min` and `Dismiss` buttons.
+4. The parent grants time from the notification, or with the `+15`, `+30` or
+   `+60` minutes button of that user, or refuses the request with
+   `Dismiss extra time request`. The notification buttons go through the
+   script [`ha/grant-bonus-script.yaml`](../ha/grant-bonus-script.yaml)
+   (`script.pctrl_grant_bonus`), which waits for the console to be online
+   before pressing the bonus button (see *Limitations*).
 5. Granting adds the bonus minutes for **today** (the same mechanism as the
    historical `+15` button), clears the pending request and shows
    `Extra play time granted: ...` on the console. Dismissing clears the request
@@ -362,7 +370,12 @@ exactly like the other buttons.
   cannot see it while the broker is offline.
 - Command messages are published at QoS 0: a grant or a dismiss sent while the
   console is asleep is **not** queued and is lost. Grant the time while the
-  console is awake (a game is running, since that is when the request is made).
+  console is awake (a game is running, since that is when the request is made),
+  or use `script.pctrl_grant_bonus`
+  ([`ha/grant-bonus-script.yaml`](../ha/grant-bonus-script.yaml)): it waits
+  (2 hours by default) until the bonus button entity is available again, which
+  means the bridge is back online, then presses it. The actionable notification
+  of `ha/extra-time-request.yaml` uses it.
 
 ## Dashboard
 

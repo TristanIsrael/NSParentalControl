@@ -41,6 +41,28 @@ The binary format was chosen over JSON for the following reasons:
 
 Entries are identified by the triplet `(uid, date, titleId)`. When an entry with the same triplet already exists, the new duration is **merged** into the existing entry rather than creating a new row.
 
+### Atomic save and recovery (since 2.6.1)
+
+The file format is unchanged; only the way the file is replaced changed, so
+that a power loss during a save cannot lose the settings:
+
+1. The whole content is written and flushed into `settings.bin.tmp` (a
+   leftover temporary file is deleted first).
+2. The current `settings.bin` is renamed to `settings.bin.bak` (the previous
+   backup is deleted).
+3. `settings.bin.tmp` is renamed to `settings.bin`.
+
+At load time, when `settings.bin` is missing, empty or cannot be parsed, the
+sysmodule tries `settings.bin.tmp` (the newest copy, written but not renamed)
+and then `settings.bin.bak`. A recovered copy is logged
+(`Settings recovered from ...`) and saved again as `settings.bin`. When the
+file is missing or empty and no copy can be used, the default settings are
+created as before. When the file is invalid and no copy can be used, the file
+is left untouched for inspection.
+
+The three files live in `/config/parental_control/`. Deleting
+`settings.bin.bak` is harmless; it is recreated at the next save.
+
 ### Binary Format
 
 #### Header (16 bytes)

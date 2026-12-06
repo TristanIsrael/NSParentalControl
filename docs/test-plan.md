@@ -132,6 +132,9 @@ Test result codes: **PASS / FAIL / BLOCKED / NEEDS-CONFIRMATION**.
 | H2 | Start a game 10 minutes before reboot (inside the window), reboot, restart the game | The adjusted-time state is reset (E5): behavior follows the real clock |
 | H3 | Copy a `settings.bin` produced by v2.1 (no `game_start_users` key) to the console and reboot | Loads without error. Window disabled for all users. No crash, no data loss in the existing keys |
 | H4 | After H3, set a window for User A and reboot | `game_start_users` created with the `uid=minutes` format, other keys intact |
+| H5 | Change any setting (2.6.1+), then list `/config/parental_control/` | `settings.bin` and `settings.bin.bak` exist; no `settings.bin.tmp` is left |
+| H6 | Console off: delete `settings.bin` (keep `settings.bin.bak`), boot | Log `Settings recovered from /config/parental_control/settings.bin.bak`; the PIN and the limits of the previous save are back; `settings.bin` is recreated |
+| H7 | Console off: replace `settings.bin` with a 0-byte or truncated file, rename a valid copy to `settings.bin.tmp`, boot | The settings are recovered from `settings.bin.tmp` (log line), saved as `settings.bin`, and the temporary file is gone after the next save |
 
 ### I. Regression (existing features)
 

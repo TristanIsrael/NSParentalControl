@@ -1,31 +1,109 @@
 # Example Home Assistant automation for an extra time request.
 #
-# 1. Replace mobile_app_REPLACE_ME by the notify service of the parent phone
+# The parent phone receives an actionable notification with four buttons:
+# +15, +30, +60 minutes and Dismiss. Answering from the notification grants
+# (or dismisses) the request without opening the dashboard.
+#
+# Install:
+# 1. Install the script ha/grant-bonus-script.yaml first (script.pctrl_grant_bonus):
+#    the grant buttons call it, so a grant made while the console sleeps is
+#    applied when the console comes back online.
+# 2. Replace mobile_app_REPLACE_ME by the notify service of the parent phone
 #    (Settings -> Devices & services -> Mobile App -> the device -> its notify
 #    service, shown at the bottom of the device page).
-# 2. Reload the automations (Developer tools -> YAML -> Automations) or restart
-#    Home Assistant.
+# 3. Settings -> Automations & scenes -> Create automation -> Edit in YAML,
+#    paste this file, save. Or add it to automations.yaml and reload the
+#    automations (Developer tools -> YAML -> Automations).
 #
 # The request is global: only one request can be pending at a time, whatever
-# the console user. It expires 30 minutes after it was made.
+# the console user. It expires 30 minutes after it was made; the notification
+# buttons stop working at the same time (the notification is then cleared).
 #
-# Nothing is granted automatically: open the Parental Control dashboard (or the
-# device page) and press the +15, +30 or +60 minutes button of the child, or
-# "Dismiss extra time request" to refuse it.
+# Requirements on the console: bridge enabled, valid token and
+# Admin -> Remote settings -> Allowed. Home Assistant 2026.5 or later.
 
 alias: Parental control - extra time request
-description: Notify the parent when a child asks for more play time from the console.
+description: >-
+  Notify the parent when a child asks for more play time from the console, with
+  +15/+30/+60 and dismiss buttons in the notification.
 mode: single
-trigger:
-  - platform: state
+triggers:
+  - trigger: state
     entity_id: binary_sensor.pctrl_extra_time_request
     to: "on"
-condition: []
-action:
+conditions: []
+actions:
+  - variables:
+      # Unique per request, so that an old notification cannot answer a new one
+      tag: "pctrl_extra_time_{{ as_timestamp(now()) | int }}"
+      uid: "{{ state_attr('binary_sensor.pctrl_extra_time_request', 'uid') }}"
+      nickname: "{{ state_attr('binary_sensor.pctrl_extra_time_request', 'nickname') }}"
+      remaining: "{{ state_attr('binary_sensor.pctrl_extra_time_request', 'remaining_minutes') }}"
+
   - action: notify.mobile_app_REPLACE_ME
     data:
       title: Extra time requested
       message: >-
-        {{ state_attr('binary_sensor.pctrl_extra_time_request', 'nickname') }}
-        asks for more play time ({{ state_attr('binary_sensor.pctrl_extra_time_request', 'remaining_minutes') }}
-        minutes left today). Grant +15, +30 or +60 minutes, or dismiss the request.
+        {{ nickname }} asks for more play time ({{ remaining }} minutes left
+        today).
+      data:
+        tag: "{{ tag }}"
+        actions:
+          - action: "{{ tag }}_15"
+            title: "+15 min"
+          - action: "{{ tag }}_30"
+            title: "+30 min"
+          - action: "{{ tag }}_60"
+            title: "+60 min"
+          - action: "{{ tag }}_dismiss"
+            title: Dismiss
+
+  # Wait for an answer while the request is valid (30 minutes)
+  - wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ tag }}_15"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ tag }}_30"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ tag }}_60"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ tag }}_dismiss"
+    timeout: "00:30:00"
+    continue_on_timeout: true
+
+  - variables:
+      answer: >-
+        {{ wait.trigger.event.data.action | replace(tag ~ '_', '')
+           if wait.trigger is not none else 'timeout' }}
+
+  - choose:
+      - conditions: "{{ answer in ['15', '30', '60'] }}"
+        sequence:
+          # Non-blocking: the script may wait for the console to wake up
+          - action: script.turn_on
+            target:
+              entity_id: script.pctrl_grant_bonus
+            data:
+              variables:
+                uid: "{{ uid }}"
+                minutes: "{{ answer | int }}"
+      - conditions: "{{ answer == 'dismiss' }}"
+        sequence:
+          - action: button.press
+            target:
+              entity_id: button.pctrl_extra_time_dismiss
+      - conditions: "{{ answer == 'timeout' }}"
+        sequence:
+          - action: notify.mobile_app_REPLACE_ME
+            data:
+              message: clear_notification
+              data:
+                tag: "{{ tag }}"

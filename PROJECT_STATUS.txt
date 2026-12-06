@@ -2,7 +2,7 @@ NS PARENTAL CONTROL - PROJECT STATUS
 ===================================
 
 Last updated: 2026-12-06
-Version:      2.6.0
+Version:      2.6.1
 Branch:       feature/home-assistant
 Latest code commit before this status file: ac296aa
 Last commit built by CI (pushed to origin): 9a62630 (2026-11-29)
@@ -113,7 +113,11 @@ Tooling and release:
   paths; the ZIP includes bridge.json.example, never a live bridge.json.
 - GitHub Actions builds the sysmodule, overlay and host tests, and runs the
   packaging script.
-- Version 2.6.0 in both Makefiles, sysmodule/toolbox.json and Changelog.md.
+- Version 2.6.1 in both Makefiles, sysmodule/toolbox.json and Changelog.md.
+- 2.6.1: atomic settings.bin save (tmp + rename + .bak) with recovery at load;
+  actionable phone notification (+15/+30/+60/Dismiss) and the
+  script.pctrl_grant_bonus that waits for a sleeping console; step-by-step
+  guide docs/quick-start-home-assistant.md.
 
 
 4. RECENT WORK (HIGH LEVEL)
@@ -154,11 +158,9 @@ Also verified locally:
   Node-RED flow.
 
 NOT verified:
-- Version 2.6.0 has NEVER been compiled for the Switch. The local branch is
-  5 commits ahead of origin/feature/home-assistant (4ebdaa4, 1e5740c,
-  f4bf6d1, ac296aa, 4047e86); the last green GitHub Actions build is 9a62630.
-  The extra time requests, the bridge hardening and the token validation have
-  therefore not been through devkitA64 yet.
+- 2026-12-06: 2.6.0 pushed and built green by GitHub Actions (run
+  47673857354: host tests, Switch cross-compile check, sysmodule, overlay,
+  release package). It has not run on a console yet.
 - No devkitA64/libnx toolchain is installed on this machine. A local toolchain
   is not required: pushing the branch makes the CI (devkitpro/devkita64
   container) build both components and upload the "nsparentalcontrol"
@@ -174,9 +176,8 @@ NOT verified:
 - IPC security: the "pctrl" service does not authenticate the calling
   process. Any homebrew that can reach the service can call the IPC commands.
   The admin PIN protects only the overlay UI, not the IPC layer.
-- settings.bin durability: saveSettings() deletes and recreates the file. A
-  power loss between the delete and the write can lose the settings. A
-  temporary file + flush + rename + backup recovery is recommended.
+- settings.bin durability: fixed in 2.6.1 (tmp + flush + rename + .bak, with
+  recovery at load). Not yet tested on a console (test plan H5-H7).
 - Default admin PIN: A A A A remains the default. PIN values are no longer
   logged at DEBUG level, but first-run setup or a forced PIN change would be
   safer.
@@ -198,8 +199,9 @@ NOT verified:
 
 Limitations that matter for remote management from Home Assistant:
 - A sleeping console is offline. Commands sent while it sleeps are QoS 0 and
-  are lost, not queued (test L11); the parent must send them again after the
-  console wakes up.
+  are lost, not queued (test L11). Since 2.6.1, grants made through
+  script.pctrl_grant_bonus (used by the phone notification buttons) wait for
+  the console to be online; plain dashboard buttons are still lost.
 - A bonus (+15/+30/+60) only extends the daily limit; it does not move the
   playtime window (test L12). Past the bed time, the parent must change the
   bed time "time" entity instead.
@@ -218,14 +220,16 @@ without touching the console. Only phases 0-3 block this goal; phase 4 must be
 done before daily use.
 
 Phase 0 - get Switch binaries:
-- Push feature/home-assistant so the CI builds the 5 unpushed commits, then
-  download the "nsparentalcontrol" artifact (dist/ tree and release ZIP).
+- DONE for 2.6.0 (2026-12-06). Download the "nsparentalcontrol" artifact
+  (dist/ tree and release ZIP) of the latest green run.
 - Alternative: build locally in the devkitpro/devkita64 Docker image:
     make -C sysmodule
     make -C overlay
     make -C tests switch
     python scripts/package.py
 - Fix any devkitA64 compile error before going further.
+
+Step-by-step guide for phases 1-3: docs/quick-start-home-assistant.md.
 
 Phase 1 - console:
 - Copy the dist/ tree to the SD card root:
@@ -248,11 +252,10 @@ Phase 2 - Home Assistant link:
   and K5, K6, K9, K10.
 
 Phase 3 - grant play time remotely:
-- Import ha/dashboard.yaml (per-user cards, +15/+30/+60) and the automation
-  ha/extra-time-request.yaml (mobile notification; replace
-  mobile_app_REPLACE_ME with the parent's phone). The notification has no
-  grant/dismiss buttons yet: the parent answers from the dashboard. Adding
-  actionable buttons (+15/+30/+60/dismiss) to this automation is a cheap win.
+- Import ha/dashboard.yaml (per-user cards, +15/+30/+60), the script
+  ha/grant-bonus-script.yaml and the automation ha/extra-time-request.yaml
+  (actionable notification with +15/+30/+60/Dismiss; replace
+  mobile_app_REPLACE_ME with the parent's phone).
 - Tests L1, L2, L4, L5 and L12, then the rest of sections K and L.
 - Optional: verify tools/mqtt-dashboard.html and the Node-RED/ntfy relay on
   the real LAN.
@@ -261,17 +264,16 @@ Phase 3 - grant play time remotely:
 Phase 4 - before daily use (security and robustness):
 - Authenticate IPC clients (for example by validating the client process ID
   through the service manager, or by adding a session token).
-- Make settings.bin writes atomic (tmp + flush + rename) with a backup and a
-  recovery path, and test power-loss behavior.
+- DONE in 2.6.1: atomic settings.bin writes with backup and recovery. Still to
+  test on a console (H5-H7).
 - Add a first-run PIN setup or force a PIN change; keep the PIN out of logs.
 - Review MQTT broker ACLs and document a hardened reference deployment.
 - Consider rate limiting or authentication for extra time requests if the
   feature is exposed beyond a trusted LAN.
 
 Optional improvements for the remote-grant goal:
-- Home Assistant automation that re-sends a grant made while the console was
-  asleep when the availability topic goes back to "online" (works around the
-  QoS 0 limitation without changing the MQTT protocol).
+- DONE in 2.6.1: script.pctrl_grant_bonus waits for the console to be online
+  before pressing the bonus button. Optional: use it in ha/dashboard.yaml too.
 - A command/entity to extend the bed time for today only, so a parent can
   grant time after the playtime window ends.
 

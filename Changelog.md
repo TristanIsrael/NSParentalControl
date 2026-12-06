@@ -1,5 +1,28 @@
 # Changelog
 
+## Release 2.6.1
+
+### Sysmodule
+
+- `settings.bin` is now replaced atomically: the new content is written and
+  flushed into `settings.bin.tmp`, the current file becomes `settings.bin.bak`,
+  then the temporary file is renamed. A power loss during a save can no longer
+  lose the settings (PIN, limits, playtime window, blocked games). At start,
+  a missing, empty or damaged `settings.bin` is recovered from the temporary
+  file or the backup. The binary format is unchanged
+  (see `docs/database-binary-format.md`).
+
+### Home Assistant
+
+- The extra time request notification (`ha/extra-time-request.yaml`) now has
+  `+15 min`, `+30 min`, `+60 min` and `Dismiss` buttons: the parent answers
+  from the phone without opening the dashboard.
+- New script `ha/grant-bonus-script.yaml` (`script.pctrl_grant_bonus`): it
+  waits for the console to be online before pressing the bonus button, so a
+  grant made while the console sleeps is applied when it wakes up instead of
+  being lost (commands are QoS 0).
+- New step-by-step guide `docs/quick-start-home-assistant.md`.
+
 ## Release 2.6.0
 
 ### Sysmodule

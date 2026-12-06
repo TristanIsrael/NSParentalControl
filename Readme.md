@@ -71,12 +71,15 @@ Parental control has the following features:
 - Choose the log level between Debug and Information (since 1.2)
 - Define individual limits (since 1.3)
 - Monitor the usage and change the limits from Home Assistant over MQTT (since 2.5; Home Assistant 2026.5 or later is required for the bed time and play start `time` entities)
-- Grant extra play time for the day from Home Assistant (since 2.5), in 15, 30 or 60-minute blocks and dismiss requests (since 2.6)
+- Grant extra play time for the day from Home Assistant (since 2.5), in 15, 30 or 60-minute blocks and dismiss requests (since 2.6), directly from the phone notification (since 2.6.1)
 - Define bed time (since 2.1)
 - Define the playtime window: earliest allowed play time and bed time (since 2.2)
 
 **All users**
 - Interface and notifications are shown in the console language (English and French, since 2.3)
+
+To set up remote play-time grants from Home Assistant, follow the
+[quick start](docs/quick-start-home-assistant.md).
 
 The MQTT bridge is a standard MQTT client: Home Assistant is not required. Any
 MQTT client can read the state and apply the same commands (see the

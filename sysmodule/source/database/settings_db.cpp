@@ -33,6 +33,8 @@ using namespace alefbet::pctrl::helpers;
 
 static const char* DATA_DIR = "/config/parental_control";
 static const char* SETTINGS_FILENAME = "/config/parental_control/settings.bin";
+static const char* SETTINGS_TMP_FILENAME = "/config/parental_control/settings.bin.tmp";
+static const char* SETTINGS_BAK_FILENAME = "/config/parental_control/settings.bin.bak";
 
 namespace alefbet::pctrl::database::settings {
 
@@ -56,7 +58,6 @@ namespace alefbet::pctrl::database::settings {
     // mutex_settings_; the helpers suffixed with "Locked" assume the caller
     // already holds it.
     static FsFileSystem sdmc_;
-    static FsFile handle_settings_;
     static std::mutex mutex_settings_;
     static bool ready_ = false;
     static bool settings_synchronized_ = false;
@@ -106,8 +107,10 @@ namespace alefbet::pctrl::database::settings {
     /*! @brief Loads settings entries from a binary buffer in memory.
      * @param data Pointer to the binary data.
      * @param fileSize Size of the binary data in bytes.
+     * @param out Map receiving the entries. It is only meaningful when the
+     *        function returns true: a partially parsed file must be discarded.
      * @return true if parsing succeeded, false otherwise. */
-    static bool loadEntriesFromBinary(const u8* data, s64 fileSize) {
+    static bool loadEntriesFromBinary(const u8* data, s64 fileSize, Settings& out) {
         if(fileSize < static_cast<s64>(sizeof(BinHeader))) {
             logError("[Database] Settings file too small for header\n");
             return false;
@@ -197,10 +200,92 @@ namespace alefbet::pctrl::database::settings {
                 }
             }
 
-            settings_[setting.key] = setting;
+            out[setting.key] = setting;
         }
 
         return true;
+    }
+
+    /*! @brief Outcome of reading one settings file. */
+    enum class LoadResult {
+        Loaded,   ///< The file exists and was parsed completely.
+        Missing,  ///< The file does not exist.
+        Empty,    ///< The file exists and is empty.
+        Invalid   ///< The file could not be read or parsed.
+    };
+
+    /*! @brief Reads and parses one settings file. The settings lock must be held.
+     * @param path Path of the file on the SD card.
+     * @param out Map receiving the entries when the result is LoadResult::Loaded.
+     * @return The outcome of the read. */
+    static LoadResult loadFileLocked(const char* path, Settings& out) {
+        FsFile file;
+        if(R_FAILED(fsFsOpenFile(&sdmc_, path, FsOpenMode_Read, &file))) {
+            return LoadResult::Missing;
+        }
+
+        s64 fileSize = 0;
+        if(R_FAILED(fsFileGetSize(&file, &fileSize))) {
+            logError("[Database] Could not get the size of %s\n", path);
+            fsFileClose(&file);
+            return LoadResult::Invalid;
+        }
+
+        logDebug("[Database] File %s size is %lli\n", path, fileSize);
+
+        if(fileSize == 0) {
+            fsFileClose(&file);
+            return LoadResult::Empty;
+        }
+
+        std::vector<u8> buffer(fileSize);
+        u64 dataRead = 0;
+        const bool read = R_SUCCEEDED(fsFileRead(&file, 0, buffer.data(), fileSize, FsReadOption_None, &dataRead));
+        fsFileClose(&file);
+
+        if(!read || dataRead != static_cast<u64>(fileSize)) {
+            logError("[Database] Could not read %s\n", path);
+            return LoadResult::Invalid;
+        }
+
+        Settings parsed;
+        if(!loadEntriesFromBinary(buffer.data(), fileSize, parsed)) {
+            logError("[Database] Failed to parse the settings entries of %s\n", path);
+            return LoadResult::Invalid;
+        }
+
+        out = std::move(parsed);
+        return LoadResult::Loaded;
+    }
+
+    /*! @brief Writes a whole buffer into a new file. The settings lock must be held.
+     *
+     * The file is created (an existing file with the same name must have been
+     * deleted first), written in one call with FsWriteOption_Flush and closed.
+     *
+     * @param path Path of the file on the SD card.
+     * @param buffer Bytes to write.
+     * @return true if the whole buffer was written and flushed. */
+    static bool writeFileLocked(const char* path, const std::vector<u8>& buffer) {
+        if(R_FAILED(fsFsCreateFile(&sdmc_, path, 0, 0))) {
+            logError("[Database] Could not create %s\n", path);
+            return false;
+        }
+
+        FsFile file;
+        if(R_FAILED(fsFsOpenFile(&sdmc_, path, FsOpenMode_Write | FsOpenMode_Append, &file))) {
+            logError("[Database] Could not open %s for writing\n", path);
+            return false;
+        }
+
+        const bool written = R_SUCCEEDED(fsFileWrite(&file, 0, buffer.data(), buffer.size(), FsWriteOption_Flush));
+        fsFileClose(&file);
+
+        if(!written) {
+            logError("[Database] Could not write into %s\n", path);
+        }
+
+        return written;
     }
 
     /*! @brief Loads the settings from the SD card file and returns a copy of the map.
@@ -219,10 +304,28 @@ namespace alefbet::pctrl::database::settings {
 
         if(!prepareLocked()) return settings_;
 
-        const bool opened = R_SUCCEEDED(fsFsOpenFile(&sdmc_, SETTINGS_FILENAME, FsOpenMode_Read, &handle_settings_));
+        Settings loaded;
+        const LoadResult result = loadFileLocked(SETTINGS_FILENAME, loaded);
         bool persistDefaults = false;
+        bool recovered = false;
 
-        if(!opened) {
+        if(result != LoadResult::Loaded) {
+            // A power loss during a save can leave the new settings in the
+            // temporary file (written, not yet renamed) or only the previous
+            // version in the backup. The temporary file is the newest one.
+            for(const char* candidate : {SETTINGS_TMP_FILENAME, SETTINGS_BAK_FILENAME}) {
+                if(loadFileLocked(candidate, loaded) == LoadResult::Loaded) {
+                    logInfo("[Database] Settings recovered from %s\n", candidate);
+                    recovered = true;
+                    break;
+                }
+            }
+        }
+
+        if(result == LoadResult::Loaded || recovered) {
+            settings_ = std::move(loaded);
+            logInfo("[Database] Loaded %llu settings from file\n", settings_.size());
+        } else if(result == LoadResult::Missing || result == LoadResult::Empty) {
             logError("Could not open settings file. Initializing default settings.\n");
 
             FsDirEntryType type;
@@ -240,47 +343,21 @@ namespace alefbet::pctrl::database::settings {
             };
             persistDefaults = true;
         } else {
-            s64 fileSize = 0;
-            if(R_FAILED(fsFileGetSize(&handle_settings_, &fileSize))) {
-                logError("[Database] Could not get settings file size\n");
-                fsFileClose(&handle_settings_);
-                return settings_;
-            } else {
-                logDebug("[Database] Settings file size is %i\n", fileSize);
-            }
-
-            if(fileSize == 0) {
-                logDebug("[Database] Settings file is empty, initializing default settings\n");
-                fsFileClose(&handle_settings_);
-                settings_[SETTING_ENABLED] = Setting {
-                    .key = SETTING_ENABLED,
-                    .type = INTEGER,
-                    .int_value = 1
-                };
-                persistDefaults = true;
-            } else {
-                std::vector<u8> buffer(fileSize);
-                u64 dataRead = 0;
-                if(R_FAILED(fsFileRead(&handle_settings_, 0, buffer.data(), fileSize, FsReadOption_None, &dataRead))) {
-                    logError("[Database] Could not read the settings file\n");
-                    fsFileClose(&handle_settings_);
-                    return settings_;
-                }
-
-                fsFileClose(&handle_settings_);
-
-                if(!loadEntriesFromBinary(buffer.data(), fileSize)) {
-                    logError("[Database] Failed to parse settings entries\n");
-                    return settings_;
-                }
-
-                logInfo("[Database] Loaded %llu settings from file\n", settings_.size());
-            }
+            // Unreadable file and no usable copy: keep the file untouched so
+            // that it can be inspected, and retry at the next access.
+            logError("[Database] The settings file is invalid and no backup could be used\n");
+            return settings_;
         }
 
         settings_synchronized_ = true;
 
-        if(persistDefaults) {
+        if(recovered) {
+            // Drop the damaged file first, so that the save below does not
+            // replace the good backup with it
+            fsFsDeleteFile(&sdmc_, SETTINGS_FILENAME);
+        }
+
+        if(persistDefaults || recovered) {
             saveSettingsLocked();
         }
 
@@ -396,28 +473,34 @@ namespace alefbet::pctrl::database::settings {
 
         logDebug("[Database] Writing %llu bytes (%llu settings) to settings file\n", totalSize, entryCount);
 
-        if(R_FAILED(fsFsDeleteFile(&sdmc_, SETTINGS_FILENAME))) {
-            logError("[Database] Could not delete the current settings file\n");
-        }
+        // Atomic replacement: the new content is written and flushed into a
+        // temporary file, the current file becomes the backup, then the
+        // temporary file is renamed. A power loss at any step leaves a
+        // complete copy that loadSettings() can recover.
+        fsFsDeleteFile(&sdmc_, SETTINGS_TMP_FILENAME); // A leftover of an interrupted save
 
-        if(R_FAILED(fsFsCreateFile(&sdmc_, SETTINGS_FILENAME, 0, 0))) {
-            logError("[Database] Could not create the settings file\n");
+        if(!writeFileLocked(SETTINGS_TMP_FILENAME, buffer)) {
+            fsFsDeleteFile(&sdmc_, SETTINGS_TMP_FILENAME);
+            logError("[Database] The settings were not saved, the current file is kept\n");
             return;
         }
 
-        if(R_FAILED(fsFsOpenFile(&sdmc_, SETTINGS_FILENAME, FsOpenMode_Write | FsOpenMode_Append, &handle_settings_))) {
-            logError("[Database] The settings file could not be opened for writing\n");
+        FsDirEntryType type;
+        if(R_SUCCEEDED(fsFsGetEntryType(&sdmc_, SETTINGS_FILENAME, &type))) {
+            fsFsDeleteFile(&sdmc_, SETTINGS_BAK_FILENAME);
+            if(R_FAILED(fsFsRenameFile(&sdmc_, SETTINGS_FILENAME, SETTINGS_BAK_FILENAME))) {
+                // The new content is safe in the temporary file
+                logError("[Database] Could not back up the settings file\n");
+                fsFsDeleteFile(&sdmc_, SETTINGS_FILENAME);
+            }
+        }
+
+        if(R_FAILED(fsFsRenameFile(&sdmc_, SETTINGS_TMP_FILENAME, SETTINGS_FILENAME))) {
+            logError("[Database] Could not rename the temporary settings file; it will be recovered at the next start\n");
             return;
         }
 
-        u64 bytesWritten = 0;
-        if(R_FAILED(fsFileWrite(&handle_settings_, 0, buffer.data(), totalSize, FsWriteOption_Flush))) {
-            logError("[Database] Could not write into settings file\n");
-        } else {
-            logDebug("[Database] Successfully wrote %llu bytes to settings\n", totalSize);
-        }
-
-        fsFileClose(&handle_settings_);
+        logDebug("[Database] Successfully wrote %llu bytes to settings\n", totalSize);
     }
 
 }

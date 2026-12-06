@@ -85,10 +85,13 @@ commands:
 
 This is the existing setup and the best option when Home Assistant is already
 running. The automation in [`ha/extra-time-request.yaml`](../ha/extra-time-request.yaml)
-sends a notification to the companion app when
-`binary_sensor.pctrl_extra_time_request` turns `on`; granting and dismissing are
-done with the buttons of [`ha/dashboard.yaml`](../ha/dashboard.yaml) or the
-device page. The console needs no change.
+sends an actionable notification to the companion app when
+`binary_sensor.pctrl_extra_time_request` turns `on`: the parent grants
+`+15`/`+30`/`+60` minutes or dismisses the request from the notification
+buttons (through `script.pctrl_grant_bonus` of
+[`ha/grant-bonus-script.yaml`](../ha/grant-bonus-script.yaml)), or with the
+buttons of [`ha/dashboard.yaml`](../ha/dashboard.yaml) or the device page. The
+console needs no change.
 
 The weak point is availability: the phone must reach Home Assistant (Nabu Casa,
 a VPN, or the LAN), and Home Assistant must be running. When Home Assistant is
